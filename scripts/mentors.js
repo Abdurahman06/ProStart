@@ -26,7 +26,7 @@ function renderMentors(mentorsToRender) {
             <div class="mentor-card card">
                 <div class="mentor-card__header">
                     <div class="mentor-card__avatar">
-                        <img class="mentor-avatar_img" src="/assets/images/free-icon-girl-201634.png">
+                        <img class="mentor-avatar_img" src="./assets/images/free-icon-girl-201634.png" alt="Аватар ментора">
                     </div>
                     <div>
                         <h3 class="mentor-card__name">${mentor.name}</h3>
@@ -43,7 +43,7 @@ function renderMentors(mentorsToRender) {
                     <button class="button button--primary" onclick="startMentorChat(${mentor.id})">
                         Написать
                     </button>
-                    <button class="button button--secondary">
+                    <button class="button button--secondary" onclick="viewMentorProfile(${mentor.id})">
                         Посмотреть профиль
                     </button>
                 </div>
@@ -81,14 +81,62 @@ function filterMentors() {
 function startMentorChat(mentorId) {
     if (!isAuthenticated()) {
         alert('Для начала чата необходимо авторизоваться.');
-        window.location.href = '/log-in.html';
+        window.location.href = './log-in.html';
         return;
     }
 
-    // В реальном приложении здесь будет логика создания или поиска чата между CU и ментором
     localStorage.setItem('prostartCurrentChatMentor', mentorId);
-    alert(`Вы будете перенаправлены в чат с ментором (ID: ${mentorId}).`);
-    window.location.href = '/messenger.html';
+    window.location.href = './messenger.html';
+}
+
+/**
+ * Отображает профиль ментора в модальном окне.
+ * @param {number} mentorId
+ */
+function viewMentorProfile(mentorId) {
+    const users = getDBData(DB_KEYS.USERS) || [];
+    const mentor = users.find(u => u.id === mentorId && u.role === 'mentor');
+
+    if (!mentor) {
+        alert('Ментор не найден.');
+        return;
+    }
+
+    const modal = document.createElement('div');
+    modal.style.cssText = `
+        position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+        background: rgba(0,0,0,0.5); display: flex;
+        align-items: center; justify-content: center; z-index: 1000; padding: 20px;
+    `;
+    modal.innerHTML = `
+        <div class="card" style="max-width: 480px; width: 100%; padding: 30px; position: relative;">
+            <button onclick="this.closest('div[style*=&quot;position: fixed&quot;]').remove()"
+                    style="position: absolute; top: 15px; right: 15px; background: none; border: none;
+                           font-size: 1.5rem; cursor: pointer; color: var(--color-subtle-text);">
+                &times;
+            </button>
+            <div style="display: flex; align-items: center; gap: 20px; margin-bottom: 20px;">
+                <img src="./assets/images/free-icon-girl-201634.png" alt="Аватар" style="width: 70px; height: 70px; border-radius: 50%; background: #E6FFFA; padding: 8px;">
+                <div>
+                    <h2 style="font-size: 1.4rem; font-weight: 700;">${mentor.name}</h2>
+                    <p style="color: var(--color-subtle-text);">Ментор</p>
+                </div>
+            </div>
+            <div style="background: #FEEBCF; color: #D69E2E; padding: 6px 14px; border-radius: 8px; font-weight: 600; display: inline-block; margin-bottom: 15px;">
+                ${mentor.expertise || 'Общая экспертиза'}
+            </div>
+            <p style="color: var(--color-subtle-text); margin-bottom: 20px;">
+                Опытный специалист в области ${mentor.expertise || 'разработки и дизайна'}, готов помочь с реальными проектами.
+            </p>
+            <button class="button button--primary" style="width: 100%;" onclick="startMentorChat(${mentor.id}); this.closest('div[style*=&quot;position: fixed&quot;]').remove()">
+                Написать ментору
+            </button>
+        </div>
+    `;
+    document.body.appendChild(modal);
+    modal.addEventListener('click', (e) => {
+        if (e.target === modal) modal.remove();
+    });
 }
 
 
@@ -101,3 +149,4 @@ window.addEventListener('load', () => {
 });
 
 window.startMentorChat = startMentorChat;
+window.viewMentorProfile = viewMentorProfile;

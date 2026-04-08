@@ -182,15 +182,15 @@
             <a href="/" class="header__logo">ProStart</a>
             <nav class="header__nav" id="mainNav">
                 <ul class="header__nav-list">
-                    <li id="navCatalogItem"><a href="/catalog.html" class="header__nav-link">Биржа задач</a></li>
-                    <li id="navMentorsItem"><a href="/mentors.html" class="header__nav-link">Менторы</a></li>
-                    <li id="navProfileItem" style="display: none;"><a href="/profile.html" class="header__nav-link">Профиль</a></li>
-                    <li id="navMessengerItem" style="display: none;"><a href="/messenger.html" class="header__nav-link">Мессенджер</a></li>
+                    <li id="navCatalogItem"><a href="./catalog.html" class="header__nav-link">Биржа задач</a></li>
+                    <li id="navMentorsItem"><a href="./mentors.html" class="header__nav-link">Менторы</a></li>
+                    <li id="navProfileItem" style="display: none;"><a href="./profile.html" class="header__nav-link">Профиль</a></li>
+                    <li id="navMessengerItem" style="display: none;"><a href="./messenger.html" class="header__nav-link">Мессенджер</a></li>
                 </ul>
             </nav>
             <div class="header__auth-buttons" id="authButtons">
-                <a id="loginBtn" href="/log-in.html" class="button button--secondary">Вход</a>
-                <a id="signupBtn" href="/sign-up.html" class="button button--primary">Регистрация</a>
+                <a id="loginBtn" href="./log-in.html" class="button button--secondary">Вход</a>
+                <a id="signupBtn" href="./sign-up.html" class="button button--primary">Регистрация</a>
                 <button id="logoutBtn" onclick="logoutUser()" class="button button--secondary" style="display: none;">Выйти</button>
             </div>
         </div>
@@ -201,7 +201,7 @@
         <section class="profile-card card">
             <div id="profileAvatar"
                 style="width: 120px; height: 120px; border-radius: 50%; background-color: #E2E8F0; display: flex; align-items: center; justify-content: center; font-size: 3rem; color: #718096;">
-                <img class="student-avatar_img" style="width: 50px;" src="/assets/images/free-icon-hacker-924915.png" alt="">
+                <img class="student-avatar_img" style="width: 50px;" src="./assets/images/free-icon-hacker-924915.png" alt="">
             </div>
 
             <div class="profile-info">
@@ -217,7 +217,7 @@
                             Редактировать профиль
                         </button>
                         <button id="premiumButton" class="button" style="display: none; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; border: none;" onclick="openPremiumModal()">
-                            ⭐ Оформить Premium подписку
+                             Оформить Premium подписку
                         </button>
                         <button class="button button--secondary" onclick="logoutUser()">
                             Выйти из аккаунта
@@ -302,25 +302,25 @@
     <div id="premiumModal" class="premium-modal" style="display: none;">
         <div class="premium-modal__content">
             <button class="premium-modal__close" onclick="closePremiumModal()">×</button>
-            <h2 class="premium-modal__title">⭐ Premium подписка</h2>
+            <h2 class="premium-modal__title">Premium подписка</h2>
             <p class="premium-modal__subtitle">Откройте все возможности платформы</p>
             
             <ul class="premium-modal__benefits">
                 <li class="premium-modal__benefit">
-                    <div class="premium-modal__benefit-icon">📁</div>
-                    <span>Получать реальные кейсы в портфолио</span>
+                    
+                    <span>- Получать реальные кейсы в портфолио</span>
                 </li>
                 <li class="premium-modal__benefit">
-                    <div class="premium-modal__benefit-icon">💰</div>
-                    <span>Зарабатывать на выполнении заданий</span>
+                    
+                    <span>- Зарабатывать на выполнении заданий</span>
                 </li>
                 <li class="premium-modal__benefit">
-                    <div class="premium-modal__benefit-icon">👨‍🏫</div>
-                    <span>Улучшать навыки с помощью менторов</span>
+                    
+                    <span>- Улучшать навыки с помощью менторов</span>
                 </li>
                 <li class="premium-modal__benefit">
-                    <div class="premium-modal__benefit-icon">📈</div>
-                    <span>Повышать профессиональный уровень и рейтинг</span>
+                   
+                    <span>- Повышать профессиональный уровень и рейтинг</span>
                 </li>
             </ul>
 
@@ -339,7 +339,7 @@
         <div class="container footer__content">
             <div class="footer__logo">ProStart</div>
             <div class="footer__links">
-                <a href="/catalog.html">Задачи</a>
+                <a href="./catalog.html">Задачи</a>
                 <a href="#">Контакты</a>
                 <a href="#">Политика</a>
             </div>

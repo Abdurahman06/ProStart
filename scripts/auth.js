@@ -7,7 +7,6 @@
 function getCurrentUser() {
     return getDBData(DB_KEYS.CURRENT_USER);
 }
-
 /**
  * Проверяет, авторизован ли пользователь.
  * @returns {boolean}
@@ -19,9 +18,9 @@ function isAuthenticated() {
 /**
  * Перенаправляет на главную страницу или страницу входа, если не авторизован.
  */
-function redirectIfUnauthenticated(redirectPath = '/log-in.html') {
+function redirectIfUnauthenticated(redirectPath = './log-in.html') {
     // Не перенаправляем, если уже на странице входа/регистрации
-    const isAuthPage = window.location.pathname.includes('/log-in.html') || window.location.pathname.includes('/sign-up.html');
+    const isAuthPage = window.location.pathname.includes('log-in.html') || window.location.pathname.includes('sign-up.html');
 
     if (!isAuthenticated() && !isAuthPage) {
         window.location.href = redirectPath;
@@ -69,9 +68,9 @@ function registerUser(name, email, password, role) {
 
     // Перенаправление по роли
     if (role === 'student' || role === 'mentor') {
-        window.location.href = '/catalog.html';
+        window.location.href = './catalog.html';
     } else if (role === 'company') {
-        window.location.href = '/profile.html';
+        window.location.href = './profile.html';
     }
 
     return true;
@@ -96,9 +95,9 @@ function loginUser(email, password) {
 
         // Динамическое перенаправление по роли
         if (user.role === 'student' || user.role === 'mentor') {
-            window.location.href = '/catalog.html';
+            window.location.href = './catalog.html';
         } else if (user.role === 'company') {
-            window.location.href = '/profile.html';
+            window.location.href = './profile.html';
         }
         return true;
     } else {
@@ -114,7 +113,7 @@ function logoutUser() {
     localStorage.removeItem(DB_KEYS.CURRENT_USER);
     updateNavigation(); // Обновляем навигацию перед перенаправлением
     alert('Вы вышли из системы.');
-    window.location.href = '/log-in.html';
+    window.location.href = './log-in.html';
 }
 
 /**

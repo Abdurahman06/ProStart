@@ -65,15 +65,15 @@
             <a href="/" class="header__logo">ProStart</a>
             <nav class="header__nav" id="mainNav">
                 <ul class="header__nav-list">
-                    <li id="navCatalogItem"><a href="/catalog.html" class="header__nav-link">Биржа задач</a></li>
-                    <li id="navMentorsItem"><a href="/mentors.html" class="header__nav-link">Менторы</a></li>
-                    <li id="navProfileItem" style="display: none;"><a href="/profile.html" class="header__nav-link">Профиль</a></li>
-                    <li id="navMessengerItem" style="display: none;"><a href="/messenger.html" class="header__nav-link">Мессенджер</a></li>
+                    <li id="navCatalogItem"><a href="./catalog.html" class="header__nav-link">Биржа задач</a></li>
+                    <li id="navMentorsItem"><a href="./mentors.html" class="header__nav-link">Менторы</a></li>
+                    <li id="navProfileItem" style="display: none;"><a href="./profile.html" class="header__nav-link">Профиль</a></li>
+                    <li id="navMessengerItem" style="display: none;"><a href="./messenger.html" class="header__nav-link">Мессенджер</a></li>
                 </ul>
             </nav>
             <div class="header__auth-buttons" id="authButtons">
-                <a id="loginBtn" href="/log-in.html" class="button button--secondary">Вход</a>
-                <a id="signupBtn" href="/sign-up.html" class="button button--primary">Регистрация</a>
+                <a id="loginBtn" href="./log-in.html" class="button button--secondary">Вход</a>
+                <a id="signupBtn" href="./sign-up.html" class="button button--primary">Регистрация</a>
                 <button id="logoutBtn" onclick="logoutUser()" class="button button--secondary" style="display: none;">Выйти</button>
             </div>
         </div>
@@ -87,7 +87,7 @@
         <div class="student-profile-card card" id="studentProfileCard">
             <div class="student-profile__header">
                 <div class="student-profile__avatar" id="studentAvatar">
-                    <img src="/assets/images/free-icon-hacker-924915.png" alt="" style="width: 60px;">
+                    <img src="./assets/images/free-icon-hacker-924915.png" alt="" style="width: 60px;">
                 </div>
                 <div class="student-profile__info" style="flex-grow: 1;">
                     <h1 id="studentName">Загрузка...</h1>
@@ -111,7 +111,7 @@
         <div class="container footer__content">
             <div class="footer__logo">ProStart</div>
             <div class="footer__links">
-                <a href="/catalog.html">Задачи</a>
+                <a href="./catalog.html">Задачи</a>
                 <a href="#">Контакты</a>
                 <a href="#">Политика</a>
             </div>
@@ -127,7 +127,7 @@
             const studentId = parseInt(localStorage.getItem('prostartViewStudentId'));
             if (!studentId) {
                 alert('Студент не найден.');
-                window.location.href = '/catalog.html';
+                window.location.href = './catalog.html';
                 return;
             }
 
@@ -137,7 +137,7 @@
 
             if (!student) {
                 alert('Студент не найден.');
-                window.location.href = '/catalog.html';
+                window.location.href = './catalog.html';
                 return;
             }
 
@@ -184,7 +184,7 @@
         function startChatWithStudent(studentId) {
             if (!isAuthenticated()) {
                 alert('Для начала чата необходимо авторизоваться.');
-                window.location.href = '/log-in.html';
+                window.location.href = './log-in.html';
                 return;
             }
 
@@ -195,7 +195,7 @@
             }
 
             localStorage.setItem('prostartCurrentChatStudent', studentId);
-            window.location.href = '/messenger.html';
+            window.location.href = './messenger.html';
         }
 
         window.addEventListener('load', () => {

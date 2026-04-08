@@ -1,0 +1,146 @@
+const router = require('express').Router();
+const bcrypt = require('bcrypt');
+const jwt = require('jsonwebtoken');
+const pool = require('../db/pool');
+const { auth } = require('../middleware/auth');
+
+const ROLE_MAP = { 1: 'student', 2: 'mentor', 3: 'company', 4: 'admin' };
+const ROLE_ID = { student: 1, mentor: 2, company: 3, admin: 4 };
+
+// Build user object from DB row + role-specific data
+async function buildUserObject(userId) {
+  const { rows } = await pool.query(
+    `SELECT u.user_id, u.name, u.email, u.role_id, u.avatar_url,
+            s.experience, s.level,
+            m.expertise,
+            c.description as company_description, c.website, c.location,
+            r.name as role_name
+     FROM users u
+     LEFT JOIN students s ON s.student_id = u.user_id
+     LEFT JOIN mentors m ON m.mentor_id = u.user_id
+     LEFT JOIN companies c ON c.company_id = u.user_id
+     LEFT JOIN admins a ON a.admin_id = u.user_id
+     LEFT JOIN roles r ON r.role_id = u.role_id
+     WHERE u.user_id = $1`,
+    [userId]
+  );
+  if (!rows.length) return null;
+  const row = rows[0];
+  const role = ROLE_MAP[row.role_id];
+  const user = {
+    id: row.user_id,
+    name: row.name,
+    email: row.email,
+    role,
+    avatarUrl: row.avatar_url || '',
+  };
+  if (role === 'student') {
+    user.experience = row.experience || 0;
+    user.level = row.level || 'Начинающий 1';
+    const pRes = await pool.query(
+      'SELECT portfolio_id as id, title, description, url as link FROM portfolios WHERE student_id = $1',
+      [userId]
+    );
+    user.portfolio = pRes.rows;
+  }
+  if (role === 'mentor') {
+    user.expertise = row.expertise || '';
+  }
+  if (role === 'company') {
+    user.description = row.company_description || '';
+    user.website = row.website || '';
+    user.location = row.location || '';
+  }
+  // admin has no extra fields
+  return user;
+}
+
+// POST /api/auth/register
+router.post('/register', async (req, res) => {
+  try {
+    const { name, email, password, role } = req.body;
+    if (!name || !email || !password || !role) {
+      return res.status(400).json({ error: 'Заполните все поля.' });
+    }
+    const roleId = ROLE_ID[role];
+    if (!roleId) return res.status(400).json({ error: 'Неверная роль.' });
+    if (role === 'admin') return res.status(403).json({ error: 'Регистрация администраторов запрещена.' });
+
+    // Check existing
+    const existing = await pool.query('SELECT 1 FROM users WHERE email = $1', [email]);
+    if (existing.rows.length) {
+      return res.status(400).json({ error: 'Пользователь с таким email уже существует.' });
+    }
+
+    const hash = await bcrypt.hash(password, 10);
+    const result = await pool.query(
+      'INSERT INTO users (name, email, password_hash, role_id) VALUES ($1, $2, $3, $4) RETURNING user_id',
+      [name, email, hash, roleId]
+    );
+    const userId = result.rows[0].user_id;
+
+    // Create role-specific record
+    if (role === 'student') {
+      await pool.query('INSERT INTO students (student_id) VALUES ($1)', [userId]);
+    } else if (role === 'mentor') {
+      await pool.query('INSERT INTO mentors (mentor_id) VALUES ($1)', [userId]);
+    } else if (role === 'company') {
+      await pool.query('INSERT INTO companies (company_id) VALUES ($1)', [userId]);
+    } else if (role === 'admin') {
+      await pool.query('INSERT INTO admins (admin_id) VALUES ($1)', [userId]);
+    }
+
+    const user = await buildUserObject(userId);
+    const token = jwt.sign({ userId, role }, process.env.JWT_SECRET, { expiresIn: '7d' });
+
+    res.status(201).json({ token, user });
+  } catch (err) {
+    console.error('Register error:', err);
+    res.status(500).json({ error: 'Ошибка сервера.' });
+  }
+});
+
+// POST /api/auth/login
+router.post('/login', async (req, res) => {
+  try {
+    const { email, password } = req.body;
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Введите email и пароль.' });
+    }
+
+    const result = await pool.query('SELECT user_id, password_hash, role_id FROM users WHERE email = $1', [email]);
+    if (!result.rows.length) {
+      return res.status(400).json({ error: 'Неверный email или пароль.' });
+    }
+
+    const row = result.rows[0];
+    const valid = await bcrypt.compare(password, row.password_hash);
+    if (!valid) {
+      return res.status(400).json({ error: 'Неверный email или пароль.' });
+    }
+
+    const role = ROLE_MAP[row.role_id];
+    const user = await buildUserObject(row.user_id);
+    const token = jwt.sign({ userId: row.user_id, role }, process.env.JWT_SECRET, { expiresIn: '7d' });
+
+    res.json({ token, user });
+  } catch (err) {
+    console.error('Login error:', err);
+    res.status(500).json({ error: 'Ошибка сервера.' });
+  }
+});
+
+// GET /api/auth/me
+router.get('/me', auth, async (req, res) => {
+  try {
+    const user = await buildUserObject(req.user.userId);
+    if (!user) return res.status(404).json({ error: 'Пользователь не найден.' });
+    res.json(user);
+  } catch (err) {
+    console.error('Me error:', err);
+    res.status(500).json({ error: 'Ошибка сервера.' });
+  }
+});
+
+module.exports = router;
+module.exports.buildUserObject = buildUserObject;

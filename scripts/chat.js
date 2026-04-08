@@ -80,7 +80,7 @@ function findOrCreateDirectChat(otherUserId, chatType = 'direct') {
 
     // Ищем прямой чат (без taskId) с теми же участниками
     let chat = chats.find(c => {
-        if (c.taskId !== null) return false; // Прямой чат не привязан к задаче
+        if (c.taskId) return false; // Прямой чат не привязан к задаче
         if (c.participants.length !== participants.length) return false;
         return c.participants.every((p, index) => p === participants[index]);
     });
@@ -297,7 +297,7 @@ function initMessenger() {
     chatState.currentUser = getCurrentUser();
     
     if (!chatState.currentUser) {
-        window.location.href = '/log-in.html';
+        window.location.href = './log-in.html';
         return;
     }
 

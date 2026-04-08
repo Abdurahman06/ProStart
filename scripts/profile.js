@@ -145,10 +145,10 @@ function renderProfile() {
             `;
         } else if (currentUser.role === 'mentor') {
             // Для ментора используем существующую иконку
-            profileAvatar.innerHTML = `<img class="mentor-avatar_img" style="width: 50px;" src="/assets/images/free-icon-girl-201634.png" alt="">`;
+            profileAvatar.innerHTML = `<img class="mentor-avatar_img" style="width: 50px;" src="./assets/images/free-icon-girl-201634.png" alt="Аватар ментора">`;
         } else {
             // Для студента используем существующую иконку
-            profileAvatar.innerHTML = `<img class="student-avatar_img" style="width: 50px;" src="/assets/images/free-icon-hacker-924915.png" alt="">`;
+            profileAvatar.innerHTML = `<img class="student-avatar_img" style="width: 50px;" src="./assets/images/free-icon-hacker-924915.png" alt="Аватар студента">`;
         }
     }
     
@@ -462,7 +462,7 @@ function viewTaskApplicants(taskId) {
  */
 function viewStudentProfile(studentId) {
     localStorage.setItem('prostartViewStudentId', studentId);
-    window.location.href = '/student-profile.html';
+    window.location.href = './student-profile.html';
 }
 
 /**

@@ -1,0 +1,146 @@
+import { useState } from 'react';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { useApp } from '../../context/AppContext';
+import { getRoleName } from '../../lib/db';
+
+export default function Header() {
+  const { currentUser, logout } = useApp();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const handleLogout = () => {
+    logout();
+    navigate('/login');
+  };
+
+  const isActive = (path) => location.pathname === path;
+  const linkClass = (path) =>
+    `text-sm font-bold transition-all duration-300 relative py-2 ${isActive(path)
+      ? 'text-indigo-600'
+      : 'text-slate-500 hover:text-indigo-600'
+    }`;
+
+  return (
+    <header className="sticky top-0 z-50 bg-white/70 backdrop-blur-xl border-b border-white/50 shadow-sm">
+      <div className="page-container">
+        <div className="flex items-center justify-between h-20">
+          {/* Logo */}
+          <Link to="/" className="flex items-center gap-3 group">
+            <div className="relative">
+              {/* Graduation cap */}
+              <svg className="absolute -top-3 left-1/2 -translate-x-1/2 w-7 h-7 z-10 drop-shadow-md" viewBox="0 0 24 24" fill="none">
+                <path d="M12 3L1 9l11 6 9-4.91V17h2V9L12 3z" fill="url(#capGrad)"/>
+                <path d="M5 13.18v4L12 21l7-3.82v-4L12 17l-7-3.82z" fill="url(#capGrad)"/>
+                <defs>
+                  <linearGradient id="capGrad" x1="1" y1="3" x2="23" y2="21" gradientUnits="userSpaceOnUse">
+                    <stop stopColor="#6366f1"/>
+                    <stop offset="0.5" stopColor="#8b5cf6"/>
+                    <stop offset="1" stopColor="#d946ef"/>
+                  </linearGradient>
+                </defs>
+              </svg>
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-fuchsia-500 flex items-center justify-center shadow-lg shadow-indigo-500/30 group-hover:scale-105 group-hover:rotate-6 transition-all duration-300">
+                <span className="text-white font-black text-lg">P</span>
+              </div>
+            </div>
+            <span className="text-2xl font-black gradient-text tracking-tight">ProStart</span>
+          </Link>
+
+          {/* Desktop Nav */}
+          <nav className="hidden md:flex items-center gap-8">
+            {currentUser?.role !== 'company' && (
+              <Link to="/catalog" className={linkClass('/catalog')}>
+                Биржа задач
+                {isActive('/catalog') && <span className="absolute bottom-0 left-0 w-full h-0.5 bg-indigo-600 rounded-t-full"></span>}
+              </Link>
+            )}
+            {currentUser?.role !== 'mentor' && (
+              <Link to="/mentors" className={linkClass('/mentors')}>
+                Менторы
+                {isActive('/mentors') && <span className="absolute bottom-0 left-0 w-full h-0.5 bg-indigo-600 rounded-t-full"></span>}
+              </Link>
+            )}
+            {currentUser && (
+              <>
+                <Link to="/profile" className={linkClass('/profile')}>
+                  Профиль
+                  {isActive('/profile') && <span className="absolute bottom-0 left-0 w-full h-0.5 bg-indigo-600 rounded-t-full"></span>}
+                </Link>
+                <Link to="/messenger" className={linkClass('/messenger')}>
+                  Сообщения
+                  {isActive('/messenger') && <span className="absolute bottom-0 left-0 w-full h-0.5 bg-indigo-600 rounded-t-full"></span>}
+                </Link>
+              </>
+            )}
+          </nav>
+
+          {/* Auth Buttons */}
+          <div className="hidden md:flex items-center gap-4">
+            {currentUser ? (
+              <div className="flex items-center gap-4 bg-white/50 px-2 py-1.5 rounded-2xl border border-slate-100 shadow-sm">
+                <div className="flex items-center gap-3 px-3">
+                  <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 flex items-center justify-center shadow-md">
+                    <span className="text-white text-sm font-black">
+                      {currentUser.name.charAt(0).toUpperCase()}
+                    </span>
+                  </div>
+                  <div className="text-sm">
+                    <span className="font-bold text-slate-800 max-w-[120px] truncate block leading-tight">{currentUser.name}</span>
+                    <span className="text-indigo-500 text-xs font-semibold">{getRoleName(currentUser.role)}</span>
+                  </div>
+                </div>
+                <button onClick={handleLogout} className="p-2 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-xl transition-colors shrink-0 mr-1" title="Выйти">
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" /></svg>
+                </button>
+              </div>
+            ) : (
+              <>
+                <Link to="/login" className="btn-secondary text-sm px-6 py-2.5">Войти</Link>
+                <Link to="/register" className="btn-primary text-sm px-6 py-2.5">Регистрация</Link>
+              </>
+            )}
+          </div>
+
+          {/* Mobile hamburger */}
+          <button
+            className="md:hidden p-2 rounded-xl text-slate-600 hover:bg-slate-100 transition-colors"
+            onClick={() => setMenuOpen(!menuOpen)}
+          >
+            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              {menuOpen
+                ? <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                : <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+              }
+            </svg>
+          </button>
+        </div>
+
+        {/* Mobile menu */}
+        {menuOpen && (
+          <div className="md:hidden pb-6 pt-2 flex flex-col gap-2 border-t border-slate-100/50 mt-2 absolute w-full left-0 px-6 bg-white/95 backdrop-blur-xl shadow-xl rounded-b-3xl">
+            {currentUser?.role !== 'company' && (
+              <Link to="/catalog" className="text-slate-800 font-bold py-3 text-lg border-b border-slate-100" onClick={() => setMenuOpen(false)}>Биржа задач</Link>
+            )}
+            {currentUser?.role !== 'mentor' && (
+              <Link to="/mentors" className="text-slate-800 font-bold py-3 text-lg border-b border-slate-100" onClick={() => setMenuOpen(false)}>Менторы</Link>
+            )}
+            {currentUser && (
+              <>
+                <Link to="/profile" className="text-slate-800 font-bold py-3 text-lg border-b border-slate-100" onClick={() => setMenuOpen(false)}>Профиль</Link>
+                <Link to="/messenger" className="text-slate-800 font-bold py-3 text-lg border-b border-slate-100" onClick={() => setMenuOpen(false)}>Сообщения</Link>
+                <button onClick={() => { setMenuOpen(false); handleLogout(); }} className="text-left text-rose-500 font-bold py-3 text-lg">Выйти</button>
+              </>
+            )}
+            {!currentUser && (
+              <div className="flex flex-col gap-3 pt-4">
+                <Link to="/login" className="btn-secondary text-base w-full text-center py-3" onClick={() => setMenuOpen(false)}>Войти</Link>
+                <Link to="/register" className="btn-primary text-base w-full text-center py-3" onClick={() => setMenuOpen(false)}>Регистрация</Link>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </header>
+  );
+}

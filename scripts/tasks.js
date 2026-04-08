@@ -99,7 +99,7 @@ function filterTasks() {
 function applyToTask(buttonElement) {
     if (!isAuthenticated()) {
         alert('Для отклика необходимо авторизоваться.');
-        window.location.href = '/log-in.html';
+        window.location.href = './log-in.html';
         return;
     }
 
@@ -138,7 +138,7 @@ function goToChat(taskId) {
     // В реальном приложении здесь будет логика создания или поиска чата по taskId.
     // Для прототипа просто перенаправляем в мессенджер с ID задачи.
     localStorage.setItem('prostartCurrentChatTask', taskId);
-    window.location.href = '/messenger.html';
+    window.location.href = './messenger.html';
 }
 
 /**
@@ -147,7 +147,7 @@ function goToChat(taskId) {
  */
 function viewTaskDetails(taskId) {
     localStorage.setItem('prostartViewTaskId', taskId);
-    window.location.href = '/task-details.html';
+    window.location.href = './task-details.html';
 }
 
 // Экспортируем функции
