@@ -17,7 +17,15 @@ function MentorCard({ mentor, onChat, onViewProfile }) {
         </div>
         <div>
           <h3 className="font-bold text-slate-800 text-lg leading-tight">{mentor.name}</h3>
-          <span className="badge badge-role text-xs mt-1">Ментор</span>
+          <div className="flex items-center gap-2 mt-1">
+            <span className="badge badge-role text-[10px]">Ментор</span>
+            {mentor.reviewCount > 0 && (
+              <div className="flex items-center gap-1 bg-amber-50 px-1.5 py-0.5 rounded-md border border-amber-100">
+                <span className="text-amber-500 text-[10px]">★</span>
+                <span className="text-[10px] font-black text-amber-700">{mentor.averageRating}</span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -63,10 +71,9 @@ export default function Mentors() {
       });
   }, [users, search, expertise]);
 
-  const handleChat = async (mentorId) => {
+  const handleChat = (mentorId) => {
     if (!currentUser) { navigate('/login'); return; }
-    const chat = await findOrCreateDirectChat(mentorId);
-    if (chat) navigate('/messenger', { state: { chatId: chat.id } });
+    navigate('/messenger', { state: { mentorId } });
   };
 
   return (
@@ -174,10 +181,17 @@ export default function Mentors() {
               </div>
             </div>
 
-            <div className="mb-4">
+            <div className="mb-4 flex items-center gap-3">
               <span className="badge bg-amber-50 text-amber-700 border border-amber-100 text-sm">
                 {selectedMentor.expertise || 'Общая экспертиза'}
               </span>
+              {selectedMentor.reviewCount > 0 && (
+                <div className="flex items-center gap-1.5 bg-slate-50 px-2 py-1 rounded-lg border border-slate-100">
+                  <span className="text-amber-500 text-sm">★</span>
+                  <span className="text-sm font-black text-slate-700">{selectedMentor.averageRating}</span>
+                  <span className="text-[10px] text-slate-400 font-bold uppercase ml-1">{selectedMentor.reviewCount} отзывов</span>
+                </div>
+              )}
             </div>
 
             <p className="text-slate-500 text-sm leading-relaxed mb-6">

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
+import Modal from '../components/ui/Modal';
 
 const avatarColors = ['from-indigo-400 to-violet-500', 'from-pink-400 to-rose-500', 'from-teal-400 to-cyan-500', 'from-amber-400 to-orange-500'];
 
@@ -17,12 +18,72 @@ function Avatar({ name, size = 'w-9 h-9', colorIdx = 0, isOnline }) {
   );
 }
 
+function MentorshipOfferCard({ offer, isSender, onAccept, onReject, taskTitle }) {
+  const statusColors = {
+    pending: 'border-amber-500 bg-amber-50/50',
+    accepted: 'border-emerald-500 bg-emerald-50/50',
+    rejected: 'border-slate-300 bg-slate-50 opacity-60'
+  };
+
+  return (
+    <div className={`my-4 p-6 rounded-3xl border-2 shadow-xl shadow-slate-200/20 max-w-sm flex flex-col gap-4 ${statusColors[offer.status]}`}>
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400">Сделка на наставничество</span>
+        <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-md ${
+          offer.status === 'accepted' ? 'bg-emerald-500 text-white' : 
+          offer.status === 'rejected' ? 'bg-slate-300 text-white' : 'bg-amber-500 text-white'
+        }`}>
+          {offer.status === 'accepted' ? 'Принято' : offer.status === 'rejected' ? 'Отклонено' : 'Ожидание'}
+        </span>
+      </div>
+      
+      <div>
+        <h4 className="font-black text-slate-900 leading-tight mb-1">{taskTitle}</h4>
+        <div className="max-h-40 overflow-y-auto pr-2 custom-scrollbar">
+          <p className="text-xs text-slate-500 italic">"{offer.description}"</p>
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between bg-white/50 p-3 rounded-2xl border border-white">
+        <span className="text-xs font-bold text-slate-600">Доля ментора</span>
+        <span className="text-lg font-black text-indigo-600">{offer.share_pct}%</span>
+      </div>
+
+      {offer.status === 'pending' && !isSender && (
+        <div className="flex gap-2">
+          <button 
+            onClick={() => onAccept(offer.offer_id)}
+            className="flex-1 py-3 bg-slate-900 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-600 transition-all"
+          >
+            Принять
+          </button>
+          <button 
+            onClick={() => onReject(offer.offer_id)}
+            className="flex-1 py-3 bg-white text-rose-500 border border-rose-100 rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-rose-50 transition-all"
+          >
+            Отклонить
+          </button>
+        </div>
+      )}
+      
+      {offer.status === 'pending' && isSender && (
+        <p className="text-[10px] text-center font-bold text-slate-400 uppercase tracking-widest italic py-1">Ожидание ответа собеседника...</p>
+      )}
+    </div>
+  );
+}
+
 export default function Messenger() {
   const { 
     currentUser, users, tasks, chats, 
     sendMessage, findOrCreateChatByTask, findOrCreateDirectChat,
-    onlineUsers, typing, setChatTyping, markChatAsRead 
+    onlineUsers, typing, setChatTyping, markChatAsRead,
+    mentorshipOffers, sendMentorshipOffer, acceptMentorshipOffer, rejectMentorshipOffer, refreshMentorshipOffers 
   } = useApp();
+
+  const [mentorshipModalOpen, setMentorshipModalOpen] = useState(false);
+  const [mentorshipForm, setMentorshipForm] = useState({ taskId: '', sharePct: 15, description: '' });
+  const [sendingOffer, setSendingOffer] = useState(false);
   
   const location = useLocation();
   const [activeChatId, setActiveChatId] = useState(null);
@@ -37,29 +98,36 @@ export default function Messenger() {
     return chats.filter(c => c.participants.includes(currentUser.id));
   }, [chats, currentUser]);
 
+  // Handle incoming navigation state (chatId, taskId, etc.)
   useEffect(() => {
     async function handleNavState() {
-      if (location.state?.chatId) {
-        setActiveChatId(location.state.chatId);
-      } else if (location.state?.taskId) {
-        const chat = await findOrCreateChatByTask(parseInt(location.state.taskId));
+      // If we don't have location state, we can't do anything specific
+      if (!location.state) return;
+
+      const { chatId, taskId, mentorId, studentId, userId } = location.state;
+      console.log('Messenger handling nav state:', location.state);
+
+      if (chatId) {
+        setActiveChatId(chatId);
+      } else if (taskId) {
+        const chat = await findOrCreateChatByTask(parseInt(taskId));
         if (chat) setActiveChatId(chat.id);
-      } else if (location.state?.mentorId) {
-        const chat = await findOrCreateDirectChat(parseInt(location.state.mentorId));
-        if (chat) setActiveChatId(chat.id);
-      } else if (location.state?.studentId) {
-        const chat = await findOrCreateDirectChat(parseInt(location.state.studentId));
+      } else if (mentorId || studentId || userId) {
+        const targetId = mentorId || studentId || userId;
+        const chat = await findOrCreateDirectChat(parseInt(targetId));
         if (chat) setActiveChatId(chat.id);
       }
     }
     handleNavState();
-  }, [location.state, findOrCreateChatByTask, findOrCreateDirectChat]);
+  }, [location.key, findOrCreateChatByTask, findOrCreateDirectChat]); // Use location.key to trigger on each navigation
 
+  // Default chat selection
   useEffect(() => {
-    if (!activeChatId && myChats.length > 0) {
+    // Only set default chat if we don't have an active one AND no specific chat was requested in state
+    if (!activeChatId && !location.state && myChats.length > 0) {
       setActiveChatId(myChats[0].id);
     }
-  }, [activeChatId, myChats]);
+  }, [activeChatId, myChats, location.state]);
 
   // Mark as read when opening chat
   useEffect(() => {
@@ -107,8 +175,65 @@ export default function Messenger() {
     await sendMessage(activeChatId, textToSend, fileToSend);
   };
 
-  const chatTyping = activeChatId ? typing[activeChatId] || {} : {};
-  const isOtherTyping = otherUser && chatTyping[otherUser.id];
+  const combinedFeed = useMemo(() => {
+    if (!activeChat) return [];
+    const chatMessages = activeChat.messages.filter(m => m.senderId !== 0).map(m => ({ ...m, type: 'message' }));
+    
+    const relevantOffers = mentorshipOffers.filter(o => 
+      otherUser && (
+        (o.student_id === currentUser.id && o.mentor_id === otherUser.id) ||
+        (o.mentor_id === currentUser.id && o.student_id === otherUser.id)
+      )
+    ).map(o => ({ ...o, type: 'offer', timestamp: o.created_at }));
+
+    return [...chatMessages, ...relevantOffers].sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+  }, [activeChat, mentorshipOffers, currentUser.id, otherUser]);
+
+  const handleHireOffer = async (e) => {
+    e.preventDefault();
+    if (!mentorshipForm.taskId) return;
+    setSendingOffer(true);
+    const res = await sendMentorshipOffer({
+       ...mentorshipForm,
+       mentorId: otherUser.id,
+       studentId: currentUser.id
+    });
+    if (res.success) {
+       setMentorshipModalOpen(false);
+       setMentorshipForm({ taskId: '', sharePct: 15, description: '' });
+       refreshMentorshipOffers();
+       sendMessage(activeChatId, `📎 Отправлено предложение на наставничество`);
+    }
+    setSendingOffer(false);
+  };
+
+  const handleMentorOffer = async (e) => {
+    e.preventDefault();
+    if (!mentorshipForm.taskId) return;
+    setSendingOffer(true);
+    const res = await sendMentorshipOffer({
+       ...mentorshipForm,
+       studentId: otherUser.id,
+       mentorId: currentUser.id
+    });
+    if (res.success) {
+       setMentorshipModalOpen(false);
+       setMentorshipForm({ taskId: '', sharePct: 15, description: '' });
+       refreshMentorshipOffers();
+       sendMessage(activeChatId, `📎 Предложено наставничество по проекту`);
+    }
+    setSendingOffer(false);
+  };
+
+  const handleAccept = async (id) => {
+    const res = await acceptMentorshipOffer(id);
+    if (res.success) refreshMentorshipOffers();
+  };
+
+  const handleReject = async (id) => {
+    const res = await rejectMentorshipOffer(id);
+    if (res.success) refreshMentorshipOffers();
+  };
 
   return (
     <div className="flex h-[calc(100vh-80px)]">
@@ -217,21 +342,65 @@ export default function Messenger() {
                         ) : (
                           <span className="text-slate-400">Был в сети: {lastSeenStr}</span>
                         )}
-                        {isOtherTyping && <span className="text-indigo-500 animate-pulse ml-2 font-bold lowercase tracking-normal">Печатает...</span>}
+                        {typing[activeChatId] && otherUser && typing[activeChatId][otherUser.id] && (
+                          <span className="text-indigo-500 animate-pulse ml-2 font-bold lowercase tracking-normal">Печатает...</span>
+                        )}
                       </>
                     )}
                   </p>
                 </div>
               </div>
+
+              <div className="flex items-center gap-3">
+                {currentUser.role === 'student' && otherUser?.role === 'mentor' && (
+                  <button 
+                    onClick={() => {
+                      setMentorshipForm({ taskId: activeChat.taskId || '', sharePct: 15, description: '' });
+                      setMentorshipModalOpen(true);
+                    }}
+                    className="px-6 py-2.5 bg-slate-900 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:shadow-xl hover:shadow-slate-900/20 active:scale-95 transition-all"
+                  >
+                    Нанять ментора
+                  </button>
+                )}
+                {currentUser.role === 'mentor' && otherUser?.role === 'student' && (
+                  <button 
+                    onClick={() => {
+                      setMentorshipForm({ taskId: activeChat.taskId || '', sharePct: 15, description: '' });
+                      setMentorshipModalOpen(true);
+                    }}
+                    className="px-6 py-2.5 bg-indigo-600 text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:shadow-xl hover:shadow-indigo-600/20 active:scale-95 transition-all"
+                  >
+                    Предложить наставничество
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Messages Feed */}
             <div className="flex-1 overflow-y-auto p-10 space-y-6">
-              {activeChat.messages.filter(m => m.senderId !== 0).map((msg, idx) => {
+              {combinedFeed.map((item, idx) => {
+                if (item.type === 'offer') {
+                  const isSender = item.sender_id === currentUser.id;
+                  const task = tasks.find(t => t.id === item.task_id);
+                  return (
+                    <div key={`offer-${item.offer_id}`} className={`flex ${isSender ? 'justify-end' : 'justify-start'}`}>
+                      <MentorshipOfferCard 
+                        offer={item} 
+                        isSender={isSender} 
+                        taskTitle={task?.title || 'Проект'} 
+                        onAccept={handleAccept}
+                        onReject={handleReject}
+                      />
+                    </div>
+                  );
+                }
+
+                const msg = item;
                 const isSelf = msg.senderId === currentUser.id;
                 const sender = users.find(u => u.id === msg.senderId);
                 return (
-                  <div key={msg.id || idx} className={`flex items-end gap-3 ${isSelf ? 'flex-row-reverse' : ''}`}>
+                  <div key={`msg-${msg.id || idx}`} className={`flex items-end gap-3 ${isSelf ? 'flex-row-reverse' : ''}`}>
                     {!isSelf && (
                       <Avatar name={sender?.name || '?'} size="w-8 h-8" colorIdx={(sender?.id || 0)} />
                     )}
@@ -339,6 +508,90 @@ export default function Messenger() {
           </div>
         )}
       </div>
+
+      {/* Mentorship Offer Modal */}
+      <Modal 
+        isOpen={mentorshipModalOpen} 
+        onClose={() => setMentorshipModalOpen(false)}
+        title={currentUser.role === 'student' ? 'Найм ментора' : 'Предложение наставничества'}
+      >
+        <form onSubmit={currentUser.role === 'student' ? handleHireOffer : handleMentorOffer} className="space-y-6">
+          <div>
+            <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2">Выберите проект</label>
+            <select 
+              required
+              className="input-field w-full"
+              value={mentorshipForm.taskId}
+              onChange={e => setMentorshipForm({...mentorshipForm, taskId: e.target.value})}
+            >
+              <option value="">Выберите из списка...</option>
+              {tasks.filter(t => {
+                // If I am student, show my assigned tasks (strict string compare for IDs)
+                if (currentUser.role === 'student') return String(t.assignedTo) === String(currentUser.id) && !t.mentorId;
+                // If I am mentor, show other user's assigned tasks
+                if (currentUser.role === 'mentor') return otherUser && String(t.assignedTo) === String(otherUser.id) && !t.mentorId;
+                return false;
+              }).map(t => (
+                <option key={t.id} value={t.id}>{t.title}</option>
+              ))}
+            </select>
+            {tasks.filter(t => {
+              if (currentUser.role === 'student') return String(t.assignedTo) === String(currentUser.id) && !t.mentorId;
+              if (currentUser.role === 'mentor') return otherUser && String(t.assignedTo) === String(otherUser.id) && !t.mentorId;
+              return false;
+            }).length === 0 && (
+              <p className="mt-2 text-[10px] font-bold text-amber-500 uppercase">
+                {currentUser.role === 'student' ? 'У вас нет активных задач без ментора' : 'У студента нет активных задач без ментора'}
+              </p>
+            )}
+          </div>
+
+          <div>
+             <div className="flex justify-between items-center mb-2">
+                <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400">Доля ментора (%)</label>
+                <span className="text-xl font-black text-indigo-600">{mentorshipForm.sharePct}%</span>
+             </div>
+             <input 
+               type="range" min="1" max="50" step="1"
+               className="w-full accent-indigo-600 cursor-pointer"
+               value={mentorshipForm.sharePct}
+               onChange={e => setMentorshipForm({...mentorshipForm, sharePct: parseInt(e.target.value)})}
+             />
+             <div className="flex justify-between mt-1">
+                <span className="text-[8px] font-bold text-slate-300 uppercase">1%</span>
+                <span className="text-[8px] font-bold text-slate-300 uppercase">50%</span>
+             </div>
+          </div>
+
+          <div>
+             <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400 mb-2">Что требуется от наставника</label>
+             <textarea 
+               required
+               className="input-field w-full h-32 resize-none"
+               placeholder="Опишите ваши ожидания и задачи для ментора..."
+               value={mentorshipForm.description}
+               onChange={e => setMentorshipForm({...mentorshipForm, description: e.target.value})}
+             />
+          </div>
+
+          <div className="flex gap-4 pt-4 border-t border-slate-100">
+             <button 
+               type="submit"
+               disabled={sendingOffer || !mentorshipForm.taskId}
+               className="flex-1 py-4 bg-slate-900 text-white rounded-2xl text-xs font-black uppercase tracking-widest hover:shadow-2xl hover:shadow-slate-900/40 active:scale-95 transition-all disabled:opacity-50"
+             >
+               {sendingOffer ? 'Отправка...' : 'Отправить предложение'}
+             </button>
+             <button 
+               type="button"
+               onClick={() => setMentorshipModalOpen(false)}
+               className="px-8 py-4 bg-slate-50 text-slate-400 rounded-2xl text-xs font-black uppercase tracking-widest hover:bg-slate-100 transition-all"
+             >
+               Отмена
+             </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

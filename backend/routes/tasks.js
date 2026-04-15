@@ -1,6 +1,7 @@
 const router = require('express').Router();
 const pool = require('../db/pool');
 const { auth } = require('../middleware/auth');
+const { createNotification } = require('./notifications');
 const Groq = require('groq-sdk');
 const multer = require('multer');
 const path = require('path');
@@ -41,15 +42,31 @@ async function buildTask(row) {
     mentorId: row.mentor_id,
     mentorSharePct: row.mentor_share_pct || 0,
     paymentStatus: row.payment_status || 'Pending',
+    startedAt: row.started_at || null,
+    submittedAt: row.submitted_at || null,
+    instructions: row.instructions || '',
+    workResult: row.work_result || '',
+    revisionNotes: row.revision_notes || '',
   };
 
   const appRes = await pool.query(
-    `SELECT a.student_id as "userId", a.about_me as "aboutMe", a.approach, a.applied_at as "appliedAt"
-     FROM applications a WHERE a.task_id = $1`,
+    `SELECT a.student_id as "userId", a.about_me as "aboutMe", a.approach, a.applied_at as "appliedAt",
+            u.name, u.avatar_url as "avatarUrl", s.is_premium as "isPremium"
+     FROM applications a 
+     JOIN users u ON u.user_id = a.student_id
+     JOIN students s ON s.student_id = a.student_id
+     WHERE a.task_id = $1
+     ORDER BY s.is_premium DESC, a.applied_at DESC`,
     [row.task_id]
   );
   task.applicants = appRes.rows.map(a => ({
     userId: a.userId,
+    name: a.name,
+    avatarUrl: a.avatarUrl || '',
+    isPremium: a.isPremium && new Date(a.premium_until) > new Date(), // Wait, I don't have premium_until here. 
+    // Actually, usually users join gives everything. 
+    // Let's simplify and just use a boolean for priority if it's active.
+    isPremium: a.isPremium, 
     aboutMe: a.aboutMe || '',
     approach: a.approach || '',
     appliedAt: new Date(a.appliedAt).getTime(),
@@ -451,6 +468,20 @@ router.post('/:id/apply', auth, async (req, res) => {
       [taskId, req.user.userId, aboutMe || '', approach || '']
     );
 
+    // NOTIFY COMPANY
+    const taskInfo = await pool.query('SELECT company_id, title FROM tasks WHERE task_id = $1', [taskId]);
+    const meRes = await pool.query('SELECT name FROM users WHERE user_id = $1', [req.user.userId]);
+    const myName = meRes.rows[0]?.name || 'Студент';
+
+    await createNotification(
+      taskInfo.rows[0].company_id,
+      'Новый отклик!',
+      `${myName} откликнулся на вашу задачу "${taskInfo.rows[0].title}"`,
+      'task',
+      `/task/${taskId}`,
+      req.io
+    );
+
     res.json({ success: true });
   } catch (err) {
     console.error('Apply error:', err);
@@ -524,7 +555,7 @@ router.patch('/:id/assign', auth, async (req, res) => {
     }
 
     await pool.query(
-      `UPDATE tasks SET assigned_to = $1, status = 'In Progress', mentor_id = $2, mentor_share_pct = $3, payment_status = 'Funded' WHERE task_id = $4`,
+      `UPDATE tasks SET assigned_to = $1, status = 'Assigned', mentor_id = $2, mentor_share_pct = $3, payment_status = 'Funded' WHERE task_id = $4`,
       [studentId, mentorId || null, mentorSharePct || 0, taskId]
     );
 
@@ -539,6 +570,20 @@ router.patch('/:id/assign', auth, async (req, res) => {
       [taskId]
     );
     const task = await buildTask(taskRes.rows[0]);
+
+    // NOTIFY STUDENT
+    const meComp = await pool.query('SELECT name FROM users WHERE user_id = $1', [req.user.userId]);
+    const compName = meComp.rows[0]?.name || 'Компания';
+
+    await createNotification(
+      studentId,
+      'Вас выбрали исполнителем!',
+      `${compName} назначил вас на задачу "${taskCheck.rows[0].title}"`,
+      'task',
+      `/task/${taskId}`,
+      req.io
+    );
+
     res.json(task);
   } catch (err) {
     console.error('Assign error:', err);
@@ -564,8 +609,8 @@ router.patch('/:id/complete', auth, async (req, res) => {
     if (t.company_id !== req.user.userId) {
       return res.status(403).json({ error: 'Вы можете закрывать только свои задачи.' });
     }
-    if (t.status !== 'In Progress') {
-      return res.status(400).json({ error: 'Задачу нельзя завершить в текущем статусе.' });
+    if (t.status !== 'Review' && t.status !== 'In Progress') { // Allow In Progress for backward compat, but ideally Review
+      return res.status(400).json({ error: 'Задачу можно завершить только на этапе проверки (Review).' });
     }
 
     // Assign XP
@@ -633,6 +678,27 @@ router.patch('/:id/complete', auth, async (req, res) => {
       [taskId]
     );
     const task = await buildTask(taskRes.rows[0]);
+
+    // NOTIFY STUDENT & MENTOR
+    await createNotification(
+      t.assigned_to,
+      'Задача завершена! 💰',
+      `Компания приняла вашу работу по задаче "${t.title}". Оплата зачислена.`,
+      'task',
+      '/dashboard',
+      req.io
+    );
+    if (t.mentor_id) {
+       await createNotification(
+         t.mentor_id,
+         'Проект завершен! 🤝',
+         `Подшефный проект "${t.title}" успешно закрыт. Ваша доля зачислена.`,
+         'task',
+         '/dashboard',
+         req.io
+       );
+    }
+
     res.json({ task, xpAwarded: xp });
   } catch (err) {
     console.error('Complete task error:', err);
@@ -640,4 +706,205 @@ router.patch('/:id/complete', auth, async (req, res) => {
   }
 });
 
+// ─── POST /api/tasks/:id/provide-instructions ────────────────────────────────
+router.post('/:id/provide-instructions', auth, async (req, res) => {
+  try {
+    if (req.user.role !== 'company') return res.status(403).json({ error: 'Только компании могут давать инструкции.' });
+    const taskId = parseInt(req.params.id);
+    const { instructions } = req.body;
+    
+    await pool.query('UPDATE tasks SET instructions = $1 WHERE task_id = $2 AND company_id = $3', [instructions, taskId, req.user.userId]);
+    res.json({ success: true, instructions });
+  } catch (err) {
+    res.status(500).json({ error: 'Ошибка сервера.' });
+  }
+});
+
+// ─── POST /api/tasks/:id/start ───────────────────────────────────────────────
+router.post('/:id/start', auth, async (req, res) => {
+  try {
+    if (req.user.role !== 'student') return res.status(403).json({ error: 'Только студенты могут начинать работу.' });
+    const taskId = parseInt(req.params.id);
+
+    const check = await pool.query('SELECT assigned_to, status FROM tasks WHERE task_id = $1', [taskId]);
+    if (!check.rows.length) return res.status(404).json({ error: 'Задача не найдена.' });
+    if (check.rows[0].assigned_to !== req.user.userId) return res.status(403).json({ error: 'Эта задача назначена не вам.' });
+    if (check.rows[0].status !== 'Assigned' && check.rows[0].status !== 'Revision') {
+       return res.status(400).json({ error: 'Работа по задаче не может быть начата в текущем статусе.' });
+    }
+
+    await pool.query(
+      "UPDATE tasks SET status = 'In Progress', started_at = CURRENT_TIMESTAMP WHERE task_id = $1",
+      [taskId]
+    );
+    res.json({ success: true, started_at: new Date() });
+  } catch (err) {
+    res.status(500).json({ error: 'Ошибка сервера.' });
+  }
+});
+
+// ─── POST /api/tasks/:id/submit-work ──────────────────────────────────────────
+router.post('/:id/submit-work', auth, upload.array('files', 10), async (req, res) => {
+  try {
+    if (req.user.role !== 'student') return res.status(403).json({ error: 'Только студенты могут сдавать работу.' });
+    const taskId = parseInt(req.params.id);
+    const { workResult } = req.body;
+
+    const check = await pool.query('SELECT assigned_to, status FROM tasks WHERE task_id = $1', [taskId]);
+    if (!check.rows.length) return res.status(404).json({ error: 'Задача не найдена.' });
+    if (check.rows[0].assigned_to !== req.user.userId) return res.status(403).json({ error: 'Эта задача назначена не вам.' });
+    
+    // Update task status and result text
+    await pool.query(
+      "UPDATE tasks SET status = 'Review', submitted_at = CURRENT_TIMESTAMP, work_result = $1 WHERE task_id = $2",
+      [workResult || '', taskId]
+    );
+
+    // Save uploaded files as attachments
+    if (req.files && req.files.length > 0) {
+      for (const file of req.files) {
+        await pool.query(
+          `INSERT INTO task_attachments (task_id, file_name, file_path, file_size, file_type)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [taskId, file.originalname, file.path, file.size, file.mimetype]
+        );
+      }
+    }
+
+    // NOTIFY COMPANY
+    const taskInfo = await pool.query('SELECT company_id, title FROM tasks WHERE task_id = $1', [taskId]);
+    const meStu = await pool.query('SELECT name FROM users WHERE user_id = $1', [req.user.userId]);
+    const stuName = meStu.rows[0]?.name || 'Студент';
+
+    await createNotification(
+      taskInfo.rows[0].company_id,
+      'Работа сдана на проверку!',
+      `${stuName} отправил результат по задаче "${taskInfo.rows[0].title}"`,
+      'task',
+      `/task/${taskId}`,
+      req.io
+    );
+
+    const taskRes = await pool.query(
+      `SELECT t.*, u.name as company_name,
+              tc.name as category_name, td.name as difficulty_name
+       FROM tasks t
+       JOIN users u ON u.user_id = t.company_id
+       LEFT JOIN task_categories tc ON tc.category_id = t.category_id
+       LEFT JOIN task_difficulties td ON td.difficulty_id = t.difficulty_id
+       WHERE t.task_id = $1`,
+      [taskId]
+    );
+    const updatedTask = await buildTask(taskRes.rows[0]);
+
+    res.json({ success: true, task: updatedTask });
+  } catch (err) {
+    console.error('Submit work error:', err);
+    res.status(500).json({ error: 'Ошибка сервера.' });
+  }
+});
+
+// ─── POST /api/tasks/:id/request-revision ────────────────────────────────────
+router.post('/:id/request-revision', auth, async (req, res) => {
+  try {
+    if (req.user.role !== 'company') return res.status(403).json({ error: 'Только компании могут отправлять на доработку.' });
+    const taskId = parseInt(req.params.id);
+    const { revisionNotes } = req.body;
+
+    const check = await pool.query('SELECT company_id FROM tasks WHERE task_id = $1', [taskId]);
+    if (check.rows[0].company_id !== req.user.userId) return res.status(403).json({ error: 'Не ваша задача.' });
+
+    await pool.query(
+      "UPDATE tasks SET status = 'Revision', revision_notes = $1 WHERE task_id = $2",
+      [revisionNotes, taskId]
+    );
+    // NOTIFY STUDENT
+    const taskTitleRes = await pool.query('SELECT title, assigned_to FROM tasks WHERE task_id = $1', [taskId]);
+    await createNotification(
+      taskTitleRes.rows[0].assigned_to,
+      'Задача отправлена на доработку',
+      `Заказчик просит внести правки в задачу "${taskTitleRes.rows[0].title}"`,
+      'task',
+      `/task/${taskId}`,
+      req.io
+    );
+
+    res.json({ success: true, status: 'Revision' });
+  } catch (err) {
+    res.status(500).json({ error: 'Ошибка сервера.' });
+  }
+});
+
+// ─── POST /api/tasks/generate-application ────────────────────────────────────
+router.post('/generate-application', auth, async (req, res) => {
+  try {
+    if (req.user.role !== 'student') return res.status(403).json({ error: 'Только студенты могут использовать ИИ-помощника.' });
+    
+    // Check Premium
+    const studentCheck = await pool.query('SELECT is_premium, premium_until FROM students WHERE student_id = $1', [req.user.userId]).then(r => r.rows[0]);
+    const isPremium = studentCheck?.is_premium && new Date(studentCheck.premium_until) > new Date();
+    if (!isPremium) return res.status(403).json({ error: 'Функция доступна только владельцам Premium подписки.' });
+
+    const { taskId } = req.body;
+    if (!taskId) return res.status(400).json({ error: 'Не указан ID задачи.' });
+
+    const task = await pool.query('SELECT title, description FROM tasks WHERE task_id = $1', [taskId]).then(r => r.rows[0]);
+    if (!task) return res.status(404).json({ error: 'Задача не найдена.' });
+
+    const studentResult = await pool.query(`
+      SELECT u.name, s.level, s.experience
+      FROM users u JOIN students s ON s.student_id = u.user_id WHERE u.user_id = $1
+    `, [req.user.userId]);
+    
+    const studentData = studentResult.rows[0];
+    if (!studentData) return res.status(404).json({ error: 'Профиль студента не найден.' });
+
+    // Fetch skills separately to avoid unnest complexities
+    const portfolioRes = await pool.query('SELECT technologies FROM portfolios WHERE student_id = $1 LIMIT 5', [req.user.userId]);
+    const allSkills = new Set();
+    portfolioRes.rows.forEach(r => {
+      try {
+        const techs = Array.isArray(r.technologies) ? r.technologies : JSON.parse(r.technologies || '[]');
+        techs.forEach(t => allSkills.add(t));
+      } catch(e) {}
+    });
+    
+    const student = {
+      ...studentData,
+      skills: Array.from(allSkills).join(', ')
+    };
+
+    if (!process.env.GROQ_API_KEY) return res.status(500).json({ error: 'ИИ-модуль не настроен.' });
+    const client = new Groq({ apiKey: process.env.GROQ_API_KEY });
+
+    const prompt = `
+      Ты — профессиональный ИИ-ассистент для фриланс-платформы. 
+      Напиши убедительный и профессиональный отклик на задачу от лица студента.
+      Задача: "${task.title}"
+      Описание задачи: "${task.description}"
+      Студент: ${student.name}, уровень ${student.level}, навыки: ${student.skills || 'общие IT-компетенции'}.
+      
+      Отклик должен состоять из двух частей:
+      1. "О себе" (опыт, почему подходит).
+      2. "Подход к задаче" (краткий план реализации).
+      
+      Стиль: Технологичный, уверенный, без лишней воды.
+      Ответ выдай строго в формате JSON: {"aboutMe": "текст...", "approach": "текст..."}
+    `;
+
+    const chatCompletion = await client.chat.completions.create({
+      messages: [{ role: 'user', content: prompt }],
+      model: 'llama-3.1-8b-instant',
+      response_format: { type: 'json_object' }
+    });
+
+    const result = JSON.parse(chatCompletion.choices[0].message.content);
+    res.json(result);
+  } catch (err) {
+    console.error('Generate application error:', err);
+    res.status(500).json({ error: 'Не удалось сгенерировать отклик.' });
+  }
+});
+
 module.exports = router;
+

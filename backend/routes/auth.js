@@ -11,19 +11,21 @@ const ROLE_ID = { student: 1, mentor: 2, company: 3, admin: 4 };
 async function buildUserObject(userId) {
   const { rows } = await pool.query(
     `SELECT u.user_id, u.name, u.email, u.role_id, u.avatar_url, u.last_seen,
-             s.experience, s.level, s.institution, s.is_premium, s.premium_until,
+             s.experience, s.level, s.institution, s.is_premium, s.premium_until, s.profile_theme,
              m.expertise,
              c.description as company_description, c.website, c.location,
              r.name as role_name,
-             w.balance, w.frozen_balance
-      FROM users u
-      LEFT JOIN students s ON s.student_id = u.user_id
-     LEFT JOIN mentors m ON m.mentor_id = u.user_id
-     LEFT JOIN companies c ON c.company_id = u.user_id
-     LEFT JOIN admins a ON a.admin_id = u.user_id
-     LEFT JOIN roles r ON r.role_id = u.role_id
-     LEFT JOIN wallets w ON w.user_id = u.user_id
-     WHERE u.user_id = $1`,
+             w.balance, w.frozen_balance,
+             (SELECT COUNT(*) FROM reviews WHERE target_id = u.user_id)::int as review_count,
+             (SELECT COALESCE(AVG(rating), 0) FROM reviews WHERE target_id = u.user_id)::numeric(3, 2) as average_rating
+       FROM users u
+       LEFT JOIN students s ON s.student_id = u.user_id
+      LEFT JOIN mentors m ON m.mentor_id = u.user_id
+      LEFT JOIN companies c ON c.company_id = u.user_id
+      LEFT JOIN admins a ON a.admin_id = u.user_id
+      LEFT JOIN roles r ON r.role_id = u.role_id
+      LEFT JOIN wallets w ON w.user_id = u.user_id
+      WHERE u.user_id = $1`,
     [userId]
   );
   if (!rows.length) return null;
@@ -38,6 +40,8 @@ async function buildUserObject(userId) {
     lastSeen: row.last_seen || null,
     balance: parseFloat(row.balance || 0),
     frozenBalance: parseFloat(row.frozen_balance || 0),
+    averageRating: parseFloat(row.average_rating || 0),
+    reviewCount: row.review_count || 0
   };
   if (role === 'student') {
     user.experience = row.experience || 0;
@@ -45,15 +49,17 @@ async function buildUserObject(userId) {
     user.institution = row.institution || '';
     user.isPremium = row.is_premium && new Date(row.premium_until) > new Date();
     user.premiumUntil = row.premium_until;
+    user.profileTheme = row.profile_theme || 'Indigo';
     
     const countRes = await pool.query(
       "SELECT COUNT(*) FROM applications WHERE student_id = $1 AND applied_at > date_trunc('month', now())",
       [userId]
     );
     user.appsThisMonth = parseInt(countRes.rows[0].count);
+    user.appLimit = user.isPremium ? 100 : 30;
 
     const pRes = await pool.query(
-      'SELECT portfolio_id as id, title, description, url as link, image_url as "imageUrl", role, technologies, achievements, gallery_urls as "galleryUrls" FROM portfolios WHERE student_id = $1',
+      'SELECT portfolio_id as id, title, description, url as link, image_url as "imageUrl", role, technologies, achievements, gallery_urls as "galleryUrls", review_text as "reviewText", review_author as "reviewAuthor" FROM portfolios WHERE student_id = $1',
       [userId]
     );
     user.portfolio = pRes.rows;

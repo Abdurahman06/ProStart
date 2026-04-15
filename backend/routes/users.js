@@ -2,6 +2,7 @@ const router = require('express').Router();
 const pool = require('../db/pool');
 const { auth } = require('../middleware/auth');
 const { buildUserObject } = require('./auth');
+const Groq = require('groq-sdk');
 const upload = require('../middleware/upload');
 const uploadPortfolio = require('../middleware/uploadPortfolio');
 
@@ -13,7 +14,9 @@ router.get('/', async (req, res) => {
       SELECT u.user_id, u.name, u.email, u.role_id, u.avatar_url, u.last_seen, r.name as role_name,
              s.experience, s.level, s.institution,
              m.expertise,
-             c.description as company_description, c.website, c.location
+             c.description as company_description, c.website, c.location,
+             (SELECT COUNT(*) FROM reviews WHERE target_id = u.user_id)::int as review_count,
+             (SELECT COALESCE(AVG(rating), 0) FROM reviews WHERE target_id = u.user_id)::numeric(3,2) as average_rating
       FROM users u
       JOIN roles r ON r.role_id = u.role_id
       LEFT JOIN students s ON s.student_id = u.user_id
@@ -34,7 +37,16 @@ router.get('/', async (req, res) => {
 
     const users = rows.map(row => {
       const r = ROLE_MAP[row.role_id];
-      const user = { id: row.user_id, name: row.name, email: row.email, role: r, avatarUrl: row.avatar_url || '', lastSeen: row.last_seen || null };
+      const user = { 
+        id: row.user_id, 
+        name: row.name, 
+        email: row.email, 
+        role: r, 
+        avatarUrl: row.avatar_url || '', 
+        lastSeen: row.last_seen || null,
+        averageRating: parseFloat(row.average_rating || 0),
+        reviewCount: row.review_count || 0
+      };
       if (r === 'student') {
         user.experience = row.experience || 0;
         user.level = row.level || 'Начинающий 1';
@@ -112,9 +124,29 @@ router.patch('/me', auth, upload.single('avatar'), async (req, res) => {
       await pool.query('UPDATE mentors SET expertise = $1 WHERE mentor_id = $2', [expertise, userId]);
     }
 
-    // Update student institution
-    if (req.user.role === 'student' && institution !== undefined) {
-      await pool.query('UPDATE students SET institution = $1 WHERE student_id = $2', [institution, userId]);
+    // Update student fields
+    if (req.user.role === 'student') {
+      const sFields = [];
+      const sValues = [];
+      let sIdx = 1;
+
+      if (institution !== undefined) { sFields.push(`institution = $${sIdx++}`); sValues.push(institution); }
+      
+      // NEW: Profile Theme (Premium only)
+      const { profileTheme } = req.body;
+      if (profileTheme !== undefined) {
+         // Check Premium
+         const pCheck = await pool.query('SELECT is_premium FROM students WHERE student_id = $1', [userId]);
+         if (pCheck.rows[0]?.is_premium) {
+           sFields.push(`profile_theme = $${sIdx++}`); 
+           sValues.push(profileTheme);
+         }
+      }
+
+      if (sFields.length) {
+        sValues.push(userId);
+        await pool.query(`UPDATE students SET ${sFields.join(', ')} WHERE student_id = $${sIdx}`, sValues);
+      }
     }
 
     // Update company fields
@@ -149,7 +181,7 @@ router.post('/me/portfolio', auth, uploadPortfolio.fields([{ name: 'cover', maxC
     if (req.user.role !== 'student') {
       return res.status(403).json({ error: 'Только студенты могут добавлять проекты в портфолио.' });
     }
-    const { title, description, url, role, technologies, achievements } = req.body;
+    const { title, description, url, role, technologies, achievements, reviewText, reviewAuthor } = req.body;
     if (!title) return res.status(400).json({ error: 'Укажите название проекта.' });
 
     let coverUrl = '';
@@ -170,10 +202,10 @@ router.post('/me/portfolio', auth, uploadPortfolio.fields([{ name: 'cover', maxC
     } catch(e) {}
 
     const { rows } = await pool.query(
-      `INSERT INTO portfolios (student_id, title, description, url, image_url, role, technologies, achievements, gallery_urls)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-       RETURNING portfolio_id as id, title, description, url as link, image_url as "imageUrl", role, technologies, achievements, gallery_urls as "galleryUrls", created_at as "createdAt"`,
-      [req.user.userId, title, description || '', url || '', coverUrl, role || '', JSON.stringify(parsedTechs), achievements || '', JSON.stringify(galleryUrls)]
+      `INSERT INTO portfolios (student_id, title, description, url, image_url, role, technologies, achievements, gallery_urls, review_text, review_author)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       RETURNING portfolio_id as id, title, description, url as link, image_url as "imageUrl", role, technologies, achievements, gallery_urls as "galleryUrls", review_text as "reviewText", review_author as "reviewAuthor", created_at as "createdAt"`,
+      [req.user.userId, title, description || '', url || '', coverUrl, role || '', JSON.stringify(parsedTechs), achievements || '', JSON.stringify(galleryUrls), reviewText || '', reviewAuthor || '']
     );
     res.status(201).json(rows[0]);
   } catch (err) {
@@ -195,7 +227,7 @@ router.patch('/me/portfolio/:id', auth, uploadPortfolio.fields([{ name: 'cover',
     );
     if (!check.rows.length) return res.status(404).json({ error: 'Проект не найден.' });
 
-    const { title, description, url, role, technologies, achievements } = req.body;
+    const { title, description, url, role, technologies, achievements, reviewText, reviewAuthor } = req.body;
     const fields = [];
     const values = [];
     let idx = 1;
@@ -205,6 +237,8 @@ router.patch('/me/portfolio/:id', auth, uploadPortfolio.fields([{ name: 'cover',
     if (url !== undefined) { fields.push(`url = $${idx++}`); values.push(url); }
     if (role !== undefined) { fields.push(`role = $${idx++}`); values.push(role); }
     if (achievements !== undefined) { fields.push(`achievements = $${idx++}`); values.push(achievements); }
+    if (reviewText !== undefined) { fields.push(`review_text = $${idx++}`); values.push(reviewText); }
+    if (reviewAuthor !== undefined) { fields.push(`review_author = $${idx++}`); values.push(reviewAuthor); }
     
     if (technologies !== undefined) {
       let parsedTechs = [];
@@ -231,7 +265,7 @@ router.patch('/me/portfolio/:id', auth, uploadPortfolio.fields([{ name: 'cover',
     await pool.query(`UPDATE portfolios SET ${fields.join(', ')} WHERE portfolio_id = $${idx}`, values);
 
     const { rows } = await pool.query(
-      `SELECT portfolio_id as id, title, description, url as link, image_url as "imageUrl", role, technologies, achievements, gallery_urls as "galleryUrls", created_at as "createdAt"
+      `SELECT portfolio_id as id, title, description, url as link, image_url as "imageUrl", role, technologies, achievements, gallery_urls as "galleryUrls", review_text as "reviewText", review_author as "reviewAuthor", created_at as "createdAt"
        FROM portfolios WHERE portfolio_id = $1`,
       [portfolioId]
     );
@@ -260,6 +294,50 @@ router.delete('/me/portfolio/:id', auth, async (req, res) => {
   } catch (err) {
     console.error('Delete portfolio error:', err);
     res.status(500).json({ error: 'Ошибка сервера.' });
+  }
+});
+
+// ─── POST /api/users/generate-portfolio ──────────────────────────────────────
+router.post('/generate-portfolio', auth, async (req, res) => {
+  try {
+    if (req.user.role !== 'student') return res.status(403).json({ error: 'Только студенты могут использовать ИИ-помощника.' });
+
+    // Check Premium
+    const studentCheck = await pool.query('SELECT is_premium, premium_until FROM students WHERE student_id = $1', [req.user.userId]).then(r => r.rows[0]);
+    const isPremium = studentCheck?.is_premium && new Date(studentCheck.premium_until) > new Date();
+    if (!isPremium) return res.status(403).json({ error: 'Функция доступна только владельцам Premium подписки.' });
+
+    const { title, technologies } = req.body;
+    if (!title) return res.status(400).json({ error: 'Укажите хотя бы название проекта.' });
+
+    if (!process.env.GROQ_API_KEY) return res.status(500).json({ error: 'ИИ-модуль не настроен.' });
+    const client = new Groq({ apiKey: process.env.GROQ_API_KEY });
+
+    const prompt = `
+      Ты — ИИ-профессионал по написанию портфолио для разработчиков/дизайнеров.
+      На основе названия проекта и технологий напиши:
+      1. Профессиональное описание проекта.
+      2. Твою роль (например, Lead Developer, UI Designer).
+      3. Список типичных достижений (achievements) для такого проекта.
+
+      Проект: "${title}"
+      Технологии: "${technologies || 'не указаны'}"
+      
+      Стиль: Лаконичный, профессиональный, впечатляющий для рекрутеров.
+      Ответ выдай строго в формате JSON: {"description": "...", "role": "...", "achievements": "..."}
+    `;
+
+    const chatCompletion = await client.chat.completions.create({
+      messages: [{ role: 'user', content: prompt }],
+      model: 'llama-3.1-8b-instant',
+      response_format: { type: 'json_object' }
+    });
+
+    const result = JSON.parse(chatCompletion.choices[0].message.content);
+    res.json(result);
+  } catch (err) {
+    console.error('Generate portfolio error:', err);
+    res.status(500).json({ error: 'Не удалось сгенерировать данные портфолио.' });
   }
 });
 

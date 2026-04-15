@@ -109,6 +109,29 @@ export const api = {
   applyToTask: (taskId, proposal) => request(`/tasks/${taskId}/apply`, { method: 'POST', body: JSON.stringify(proposal) }),
   assignTask: (taskId, data) => request(`/tasks/${taskId}/assign`, { method: 'PATCH', body: JSON.stringify(data) }),
   completeTask: (taskId) => request(`/tasks/${taskId}/complete`, { method: 'PATCH' }),
+  provideInstructions: (taskId, instructions) => request(`/tasks/${taskId}/provide-instructions`, { method: 'POST', body: JSON.stringify({ instructions }) }),
+  startTask: (taskId) => request(`/tasks/${taskId}/start`, { method: 'POST' }),
+  submitWork: (taskId, payload) => {
+    if (payload instanceof FormData) {
+      const token = getToken();
+      const headers = { 'Authorization': `Bearer ${token}` };
+      return fetch(`/api/tasks/${taskId}/submit-work`, { method: 'POST', headers, body: payload })
+        .then(async res => {
+          if (res.status === 401) { clearToken(); window.location.href = '/login'; throw new Error('Unauthorized'); }
+          const resData = await res.json();
+          if (!res.ok) throw new Error(resData.error || 'Ошибка сервера.');
+          return resData;
+        });
+    }
+    return request(`/tasks/${taskId}/submit-work`, { method: 'POST', body: JSON.stringify({ workResult: payload }) });
+  },
+  requestRevision: (taskId, revisionNotes) => request(`/tasks/${taskId}/request-revision`, { method: 'POST', body: JSON.stringify({ revisionNotes }) }),
+  
+  // Mentorship
+  getMentorshipOffers: () => request('/mentorship/offers'),
+  sendMentorshipOffer: (data) => request('/mentorship/offers', { method: 'POST', body: JSON.stringify(data) }),
+  acceptMentorshipOffer: (id) => request(`/mentorship/offers/${id}/accept`, { method: 'PATCH' }),
+  rejectMentorshipOffer: (id) => request(`/mentorship/offers/${id}/reject`, { method: 'PATCH' }),
 
   // Chats
   getChats: () => request('/chats'),
@@ -178,6 +201,10 @@ export const api = {
   getReviewStats: (userId) => request(`/reviews/stats/${userId}`),
   createReview: (data) => request('/reviews', { method: 'POST', body: JSON.stringify(data) }),
   
+  // AI helper
+  generateApplication: (taskId) => request('/tasks/generate-application', { method: 'POST', body: JSON.stringify({ taskId }) }),
+  generatePortfolio: (data) => request('/users/generate-portfolio', { method: 'POST', body: JSON.stringify(data) }),
+  
   // Payments
   getWallet: () => request('/payments/me'),
   deposit: (amount) => request('/payments/deposit', { method: 'POST', body: JSON.stringify({ amount }) }),
@@ -189,4 +216,9 @@ export const api = {
   deleteAdminUser: (id) => request(`/admin/users/${id}`, { method: 'DELETE' }),
   getAdminTasks: () => request('/admin/tasks'),
   deleteAdminTask: (id) => request(`/admin/tasks/${id}`, { method: 'DELETE' }),
+  
+  // Notifications
+  getNotifications: () => request('/notifications'),
+  markNotificationRead: (id) => request(`/notifications/${id}/read`, { method: 'PATCH' }),
+  clearAllNotifications: () => request('/notifications/all', { method: 'DELETE' }),
 };

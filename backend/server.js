@@ -12,6 +12,8 @@ const chatsRoutes = require('./routes/chats');
 const adminRoutes = require('./routes/admin');
 const reviewsRoutes = require('./routes/reviews');
 const paymentsRoutes = require('./routes/payments');
+const mentorshipRoutes = require('./routes/mentorship');
+const { router: notificationRoutes } = require('./routes/notifications');
 const pool = require('./db/pool');
 
 const app = express();
@@ -35,6 +37,7 @@ const onlineUsers = new Map(); // userId -> socketId
 io.on('connection', (socket) => {
   socket.on('join', async (userId) => {
     socket.userId = userId;
+    socket.join(userId.toString());
     onlineUsers.set(userId, socket.id);
     await pool.query('UPDATE users SET last_seen = CURRENT_TIMESTAMP WHERE user_id = $1', [userId]);
     io.emit('presence', { userId, status: 'online' });
@@ -67,6 +70,8 @@ app.use('/api/chats', chatsRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/reviews', reviewsRoutes);
 app.use('/api/payments', paymentsRoutes);
+app.use('/api/mentorship', mentorshipRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 // Health check
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));

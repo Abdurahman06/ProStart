@@ -5,6 +5,7 @@ import { useNotify } from '../context/NotificationContext';
 import { calculateStudentLevel, getRoleName, getApplicantIds, getApplicantEntry } from '../lib/db';
 import { api } from '../lib/api';
 import Modal from '../components/ui/Modal';
+import { StarRating, ReviewsSection } from '../components/ui/Reviews';
 
 const avatarGradient = { student: 'from-indigo-400 to-violet-500', mentor: 'from-teal-400 to-cyan-500', company: 'from-amber-400 to-orange-500' };
 
@@ -14,26 +15,6 @@ const statusConfig = {
   'Completed': { label: 'Завершена', badge: 'bg-slate-50 text-slate-500 border-slate-200', dot: 'bg-slate-400' },
 };
 
-// ─── Star Rating Input ────────────────────────────────────────
-function StarRating({ value, onChange, readonly = false }) {
-  return (
-    <div className="flex items-center gap-1">
-      {[1, 2, 3, 4, 5].map(i => (
-        <button
-          key={i}
-          type="button"
-          onClick={() => !readonly && onChange?.(i)}
-          className={`${readonly ? '' : 'cursor-pointer hover:scale-110'} transition-transform`}
-          disabled={readonly}
-        >
-          <svg className={`w-5 h-5 ${i <= value ? 'text-amber-400' : 'text-slate-200'}`} fill="currentColor" viewBox="0 0 20 20">
-            <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-          </svg>
-        </button>
-      ))}
-    </div>
-  );
-}
 
 // ─── Wallet Modal ─────────────────────────────────────────────
 function WalletModal({ isOpen, onClose }) {
@@ -168,6 +149,7 @@ function EditProfileForm({ currentUser, onSave, onCancel }) {
     website: currentUser.website || '',
     location: currentUser.location || '',
     institution: currentUser.institution || '',
+    profileTheme: currentUser.profileTheme || 'Indigo'
   });
   const [avatarFile, setAvatarFile] = useState(null);
   const [avatarPreview, setAvatarPreview] = useState(currentUser.avatarUrl || '');
@@ -196,6 +178,7 @@ function EditProfileForm({ currentUser, onSave, onCancel }) {
     }
     if (currentUser.role === 'student') {
       updates.institution = form.institution;
+      if (currentUser.isPremium) updates.profileTheme = form.profileTheme;
     }
     const result = await updateProfile(updates, avatarFile || undefined);
     if (result.success) onSave();
@@ -256,10 +239,27 @@ function EditProfileForm({ currentUser, onSave, onCancel }) {
           </div>
         </>
       )}
-      {currentUser.role === 'student' && (
-        <div className="form-group">
-          <label className="form-label">Учебное заведение</label>
-          <input className="input-field" value={form.institution} onChange={e => setForm(f => ({ ...f, institution: e.target.value }))} placeholder="МГУ, ПГТУ и т.д." />
+        <div className="form-group text-center">
+            <p className="text-[10px] font-black uppercase text-slate-400 tracking-widest mb-3">Кастомизация профиля</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {[
+                { id: 'Indigo', color: 'bg-indigo-600' },
+                { id: 'Emerald', color: 'bg-emerald-600' },
+                { id: 'Midnight', color: 'bg-slate-900' },
+                { id: 'Sunset', color: 'bg-orange-500' },
+                { id: 'Gold', color: 'bg-amber-500' }
+              ].map(t => (
+                <button
+                  key={t.id}
+                  type="button"
+                  disabled={!currentUser.isPremium && t.id !== 'Indigo'}
+                  onClick={() => setForm(f => ({ ...f, profileTheme: t.id }))}
+                  className={`w-10 h-10 rounded-full border-4 transition-all ${t.color} ${form.profileTheme === t.id ? 'border-white ring-2 ring-indigo-500 scale-110' : 'border-transparent opacity-60 hover:opacity-100'} ${(!currentUser.isPremium && t.id !== 'Indigo') ? 'cursor-not-allowed grayscale' : ''}`}
+                  title={t.id}
+                />
+              ))}
+            </div>
+            {!currentUser.isPremium && <p className="text-[9px] text-amber-600 font-bold mt-2 uppercase tracking-tight">Доступно только в Premium</p>}
         </div>
       )}
       <div className="flex gap-3 pt-2">
@@ -277,15 +277,40 @@ function PortfolioSection({ currentUser }) {
   const [editingItem, setEditingItem] = useState(null);
   const [portfolio, setPortfolio] = useState(currentUser.portfolio || []);
   
-  const [form, setForm] = useState({ title: '', description: '', url: '', role: '', technologies: '', achievements: '' });
+  const [form, setForm] = useState({ title: '', description: '', url: '', role: '', technologies: '', achievements: '', reviewText: '', reviewAuthor: '' });
   const [coverFile, setCoverFile] = useState(null);
   const [galleryFiles, setGalleryFiles] = useState([]);
   const [loading, setLoading] = useState(false);
 
+  const [generating, setGenerating] = useState(false);
+  const [selectedProject, setSelectedProject] = useState(null);
+
   const resetForm = () => {
-    setForm({ title: '', description: '', url: '', role: '', technologies: '', achievements: '' });
+    setForm({ title: '', description: '', url: '', role: '', technologies: '', achievements: '', reviewText: '', reviewAuthor: '' });
     setCoverFile(null);
     setGalleryFiles([]);
+    setGenerating(false);
+  };
+
+  const handleGenerateAI = async () => {
+    if (!currentUser.isPremium) return notify.error('Доступно только Premium-пользователям');
+    if (!form.title.trim()) return notify.warning('Сначала введите название проекта');
+    
+    setGenerating(true);
+    try {
+      const result = await api.generatePortfolio({ title: form.title, technologies: form.technologies });
+      setForm(f => ({ 
+        ...f, 
+        description: result.description, 
+        role: result.role, 
+        achievements: result.achievements 
+      }));
+      notify.success('ИИ успешно оформил детали проекта!');
+    } catch (err) {
+      notify.error('Ошибка генерации: ' + err.message);
+    } finally {
+      setGenerating(false);
+    }
   };
 
   const handleAdd = async (e) => {
@@ -320,95 +345,36 @@ function PortfolioSection({ currentUser }) {
       notify.success('Проект обновлён!');
     } catch (err) {
       notify.error(err.message || 'Ошибка обновления.');
-    }
-    setLoading(false);
-  };
-
-  const handleDelete = async (id) => {
-    try {
-      await api.deletePortfolio(id);
-      setPortfolio(prev => prev.filter(p => p.id !== id));
-      notify.success('Проект удалён из портфолио.');
-    } catch (err) {
-      notify.error(err.message || 'Ошибка удаления.');
+    } finally {
+      setLoading(false);
     }
   };
 
-  const openEdit = (item) => {
-    let techs = '';
-    try { techs = (item.technologies && Array.isArray(item.technologies)) ? item.technologies.join(', ') : ''; } catch(e){}
-    setForm({ 
-      title: item.title || '', 
-      description: item.description || '', 
-      url: item.link || '', 
-      role: item.role || '',
-      technologies: techs,
-      achievements: item.achievements || ''
-    });
-    setEditingItem(item);
-  };
+    const handleDelete = async (id) => {
+      try {
+        await api.deletePortfolio(id);
+        setPortfolio(prev => prev.filter(p => p.id !== id));
+        notify.success('Проект удалён из портфолио.');
+      } catch (err) {
+        notify.error(err.message || 'Ошибка удаления.');
+      }
+    };
 
-  const PortfolioForm = ({ onSubmit, submitLabel }) => (
-    <form onSubmit={onSubmit} className="bg-white rounded-[2rem] border border-slate-100 p-8 shadow-sm flex flex-col gap-6">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="form-group md:col-span-2">
-          <label className="form-label text-sm">Название проекта *</label>
-          <input className="input-field text-base" value={form.title} onChange={e => setForm(f => ({ ...f, title: e.target.value }))} placeholder="Например: Редизайн приложения банка" required />
-        </div>
-        <div className="form-group">
-          <label className="form-label text-sm">Ваша роль</label>
-          <input className="input-field text-base" value={form.role} onChange={e => setForm(f => ({ ...f, role: e.target.value }))} placeholder="Frontend разработчик, UI/UX дизайнер..." />
-        </div>
-        <div className="form-group">
-          <label className="form-label text-sm">Ссылка на проект</label>
-          <input className="input-field text-base" value={form.url} onChange={e => setForm(f => ({ ...f, url: e.target.value }))} placeholder="https://..." />
-        </div>
-        <div className="form-group md:col-span-2">
-          <label className="form-label text-sm">Технологии (через запятую)</label>
-          <input className="input-field text-base" value={form.technologies} onChange={e => setForm(f => ({ ...f, technologies: e.target.value }))} placeholder="React, Node.js, Figma, TailwindCSS..." />
-        </div>
-        <div className="form-group md:col-span-2">
-          <label className="form-label text-sm">Описание проекта</label>
-          <textarea className="input-field text-base h-24 resize-none" value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} placeholder="Какую проблему решал проект? Какой был процесс работы?" />
-        </div>
-        <div className="form-group md:col-span-2">
-          <label className="form-label text-sm">Ключевые достижения</label>
-          <textarea className="input-field text-base h-24 resize-none" value={form.achievements} onChange={e => setForm(f => ({ ...f, achievements: e.target.value }))} placeholder="Например: Ускорил загрузку на 30%, нарисовал 50 экранов..." />
-        </div>
-        
-        {/* Media Upload */}
-        <div className="md:col-span-2 border-t border-slate-100 pt-6">
-           <label className="form-label text-sm mb-4">Медиафайлы проекта</label>
-           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div>
-                 <span className="text-xs font-bold text-slate-400 uppercase tracking-widest block mb-2">Обложка</span>
-                 <label htmlFor="cover-upload" className="cursor-pointer inline-block py-2 px-4 rounded-xl text-sm font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition-colors">
-                   Выберите файл
-                 </label>
-                 <input id="cover-upload" type="file" accept="image/*" onChange={e => setCoverFile(e.target.files[0])} className="hidden" />
-                 {coverFile ? (
-                   <p className="text-xs text-indigo-600 mt-2 font-medium">{coverFile.name}</p>
-                 ) : (
-                   <p className="text-xs text-slate-400 mt-2">Файл не выбран</p>
-                 )}
-              </div>
-              <div>
-                 <span className="text-xs font-bold text-slate-400 uppercase tracking-widest block mb-2">Галерея (до 5 фото)</span>
-                 <label htmlFor="gallery-upload" className="cursor-pointer inline-block py-2 px-4 rounded-xl text-sm font-semibold bg-violet-50 text-violet-700 hover:bg-violet-100 transition-colors">
-                   Выбрать файлы
-                 </label>
-                 <input id="gallery-upload" type="file" multiple accept="image/*" onChange={e => setGalleryFiles(Array.from(e.target.files).slice(0,5))} className="hidden" />
-                 <p className="text-xs text-slate-400 mt-2">{galleryFiles.length} фото выбрано</p>
-              </div>
-           </div>
-        </div>
-      </div>
-      <div className="flex gap-4 pt-4 border-t border-slate-100">
-        <button type="submit" disabled={loading} className="btn-primary py-4 text-sm flex-1">{loading ? 'Публикация...' : submitLabel}</button>
-        <button type="button" onClick={() => { setShowAdd(false); setEditingItem(null); resetForm(); }} className="btn-secondary py-4 text-sm flex-1">Отмена</button>
-      </div>
-    </form>
-  );
+    const openEdit = (item) => {
+      let techs = '';
+      try { techs = (item.technologies && Array.isArray(item.technologies)) ? item.technologies.join(', ') : ''; } catch(e){}
+      setForm({ 
+        title: item.title || '', 
+        description: item.description || '', 
+        url: item.link || '', 
+        role: item.role || '',
+        technologies: techs,
+        achievements: item.achievements || '',
+        reviewText: item.reviewText || '',
+        reviewAuthor: item.reviewAuthor || ''
+      });
+      setEditingItem(item);
+    };
 
   return (
     <div className="mt-6">
@@ -427,148 +393,269 @@ function PortfolioSection({ currentUser }) {
         )}
       </div>
 
-      {showAdd && <PortfolioForm onSubmit={handleAdd} submitLabel="Опубликовать кейс" />}
-      {editingItem && <PortfolioForm onSubmit={handleEdit} submitLabel="Сохранить изменения" />}
+      {showAdd && (
+        <PortfolioForm 
+          onSubmit={handleAdd} 
+          submitLabel="Опубликовать кейс"
+          form={form}
+          setForm={setForm}
+          currentUser={currentUser}
+          generating={generating}
+          handleGenerateAI={handleGenerateAI}
+          coverFile={coverFile}
+          setCoverFile={setCoverFile}
+          editingItem={editingItem}
+          galleryFiles={galleryFiles}
+          setGalleryFiles={setGalleryFiles}
+          loading={loading}
+          onCancel={() => { setShowAdd(false); setEditingItem(null); resetForm(); }}
+        />
+      )}
+      {editingItem && (
+        <PortfolioForm 
+          onSubmit={handleEdit} 
+          submitLabel="Сохранить изменения"
+          form={form}
+          setForm={setForm}
+          currentUser={currentUser}
+          generating={generating}
+          handleGenerateAI={handleGenerateAI}
+          coverFile={coverFile}
+          setCoverFile={setCoverFile}
+          editingItem={editingItem}
+          galleryFiles={galleryFiles}
+          setGalleryFiles={setGalleryFiles}
+          loading={loading}
+          onCancel={() => { setShowAdd(false); setEditingItem(null); resetForm(); }}
+        />
+      )}
 
       {!showAdd && !editingItem && (
-        <div className="grid grid-cols-1 gap-8 mt-6">
-          {portfolio.length === 0 ? (
-            <div className="text-center py-20 bg-slate-50 rounded-[3rem] border border-dashed border-slate-200">
-              <div className="w-20 h-20 bg-indigo-100 text-indigo-500 rounded-full flex items-center justify-center mx-auto mb-6">
-                <svg className="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
-              </div>
-              <p className="text-xl font-black text-slate-800 mb-2">Ваше портфолио пока пусто</p>
-              <p className="text-slate-500 max-w-md mx-auto">Качественно оформленный кейс увеличивает шансы на получение крутого заказа на 75%.</p>
-            </div>
-          ) : (
-            portfolio.map(item => (
-              <div key={item.id} className="group bg-white rounded-[2.5rem] border border-slate-100 p-8 flex flex-col md:flex-row gap-8 hover:shadow-2xl hover:shadow-indigo-500/10 transition-all duration-300 relative overflow-hidden">
-                {/* Image / Cover Area */}
-                <div className="w-full md:w-[350px] shrink-0 h-[250px] bg-slate-100 rounded-[2rem] overflow-hidden relative">
-                   {item.imageUrl ? (
-                     <img src={item.imageUrl} alt={item.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700" />
-                   ) : (
-                     <div className="w-full h-full bg-gradient-to-br from-indigo-500 to-violet-500 flex items-center justify-center">
-                        <span className="text-white font-black text-3xl opacity-50">{item.title?.charAt(0)}</span>
-                     </div>
-                   )}
-                   {/* Roles Badge Overlay */}
-                   {item.role && (
-                     <div className="absolute top-4 left-4 bg-white/90 backdrop-blur-sm px-4 py-2 rounded-xl border border-white/20">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600">{item.role}</span>
-                     </div>
-                   )}
+        <>
+          <div className="grid grid-cols-1 gap-6 mt-6">
+            {portfolio.length === 0 ? (
+              <div className="text-center py-20 bg-slate-50 rounded-[2rem] border border-dashed border-slate-200">
+                <div className="w-16 h-16 bg-indigo-100 text-indigo-500 rounded-full flex items-center justify-center mx-auto mb-4">
+                  <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
                 </div>
-
-                {/* Content Area */}
-                <div className="flex-1 flex flex-col justify-between">
-                   <div>
-                      <div className="flex justify-between items-start mb-4">
-                         <h3 className="text-3xl font-black text-slate-900 group-hover:text-indigo-600 transition-colors">{item.title}</h3>
-                         <div className="flex gap-2">
-                           <button onClick={() => openEdit(item)} className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-slate-50 rounded-xl transition-colors">
-                             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
-                           </button>
-                           <button onClick={() => handleDelete(item.id)} className="p-2 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-xl transition-colors">
-                             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-                           </button>
+                <p className="text-lg font-black text-slate-800 mb-1">Ваше портфолио пока пусто</p>
+                <p className="text-slate-500 text-sm max-w-md mx-auto">Качественно оформленный кейс увеличивает шансы на получение заказа на 75%.</p>
+              </div>
+            ) : (
+              portfolio.map(item => (
+                <div key={item.id} onClick={() => setSelectedProject(item)} className="group bg-white rounded-[2rem] border border-slate-100 p-6 flex flex-col md:flex-row gap-8 hover:shadow-xl transition-all duration-300 relative overflow-hidden cursor-pointer">
+                  {/* Image Cover */}
+                  <div className="w-full md:w-[320px] shrink-0 h-[220px] bg-slate-100 rounded-2xl overflow-hidden relative shadow-sm">
+                     {item.imageUrl ? (
+                       <img src={item.imageUrl} alt={item.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700" />
+                     ) : (
+                       <div className="w-full h-full bg-gradient-to-br from-indigo-500 to-violet-500 flex items-center justify-center">
+                          <span className="text-white font-black text-4xl opacity-20">{item.title?.charAt(0)}</span>
+                       </div>
+                     )}
+                     <div className="absolute top-4 left-4 flex flex-col gap-1.5 items-start">
+                       {item.role && (
+                         <div className="bg-white px-3 py-1 rounded-lg shadow-sm border border-white/20">
+                            <span className="text-[8px] font-black uppercase tracking-widest text-indigo-600">{item.role}</span>
                          </div>
-                      </div>
-                      
-                      {item.description && <p className="text-slate-600 mb-6 leading-relaxed whitespace-pre-wrap">{item.description}</p>}
-                      
-                      {item.achievements && (
-                        <div className="mb-6 p-5 bg-amber-50/50 rounded-2xl border border-amber-100/50">
-                           <span className="text-[10px] font-black uppercase text-amber-500 tracking-widest block mb-2">🏆 Основные достижения</span>
-                           <p className="text-sm text-slate-700 italic">{item.achievements}</p>
+                       )}
+                       <div className="bg-black/40 backdrop-blur-md px-3 py-1 rounded-lg shadow-sm max-w-[200px] border border-white/10">
+                          <span className="text-[9px] font-bold text-white truncate block tracking-tight">{item.title}</span>
+                       </div>
+                     </div>
+                  </div>
+
+                  {/* Content */}
+                  <div className="flex-1 flex flex-col min-w-0">
+                     <div className="flex justify-between items-start mb-3">
+                        <h3 className="text-2xl font-black text-slate-900 group-hover:text-indigo-600 transition-colors truncate pr-20">{item.title}</h3>
+                        <div className="absolute top-6 right-6 flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                           <button onClick={(e) => { e.stopPropagation(); openEdit(item); }} className="p-2 bg-slate-100 text-slate-600 rounded-xl hover:bg-slate-900 hover:text-white transition-all">
+                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                           </button>
+                           <button onClick={(e) => { e.stopPropagation(); handleDelete(item.id); }} className="p-2 bg-rose-50 text-rose-500 rounded-xl hover:bg-rose-500 hover:text-white transition-all">
+                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                           </button>
                         </div>
-                      )}
+                     </div>
+                     
+                     {item.description && <p className="text-slate-500 mb-4 leading-relaxed text-sm line-clamp-3 italic">{item.description}</p>}
+                     
+                     {item.achievements && (
+                       <div className="mb-4 p-4 bg-slate-50/50 rounded-2xl border border-slate-100/50">
+                          <p className="text-[10px] font-black uppercase text-amber-500 tracking-widest mb-1">🏁 Результат</p>
+                          <p className="text-xs text-slate-700 font-semibold">{item.achievements}</p>
+                       </div>
+                     )}
 
-                      {/* Tech Stack */}
-                      {item.technologies && Array.isArray(item.technologies) && item.technologies.length > 0 && (
-                         <div className="flex flex-wrap gap-2 mb-6">
-                           {item.technologies.map((t, idx) => (
-                              <span key={idx} className="px-3 py-1 bg-slate-50 border border-slate-100 rounded-lg text-[10px] font-black uppercase text-slate-500 tracking-wider">
-                                {t}
-                              </span>
-                           ))}
-                         </div>
-                      )}
-                   </div>
-
-                   {/* Gallery Thumbnails (if any) and Link */}
-                   <div className="flex items-center justify-between mt-auto">
-                      <div className="flex items-center gap-2">
-                        {item.galleryUrls && Array.isArray(item.galleryUrls) && item.galleryUrls.map((gImg, idx) => (
-                           <div key={idx} className="w-12 h-12 rounded-xl bg-slate-100 overflow-hidden border-2 border-white shadow-sm hover:scale-150 transform transition-transform origin-bottom cursor-pointer relative z-10 hover:z-20">
-                              <img src={gImg} alt="Gallery item" className="w-full h-full object-cover" />
-                           </div>
-                        ))}
-                      </div>
-                      
-                      {item.link && (
-                         <a href={item.link} target="_blank" rel="noreferrer" className="flex items-center gap-2 bg-slate-900 text-white px-5 py-2.5 rounded-xl text-xs font-bold hover:bg-indigo-600 transition-colors">
-                           Смотреть проект
-                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
-                         </a>
-                      )}
-                   </div>
+                     <div className="mt-auto flex flex-wrap items-center gap-2 pt-4 border-t border-slate-50">
+                        {(() => {
+                          let techs = [];
+                          try {
+                            if (Array.isArray(item.technologies)) techs = item.technologies;
+                            else if (typeof item.technologies === 'string' && item.technologies.trim()) techs = JSON.parse(item.technologies);
+                          } catch(e) { techs = []; }
+                          
+                          return techs.slice(0, 5).map((t, idx) => (
+                             <span key={idx} className="px-2.5 py-1 bg-white border border-slate-100 rounded-lg text-[8px] font-black uppercase text-slate-400 tracking-wider">
+                               {t}
+                             </span>
+                          ));
+                        })()}
+                        {item.link && (
+                           <a href={item.link} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="ml-auto text-indigo-600 hover:underline text-xs font-bold">Смотреть проект →</a>
+                        )}
+                     </div>
+                  </div>
                 </div>
-              </div>
-            ))
-          )}
-        </div>
+              ))
+            )}
+          </div>
+
+          {selectedProject && <ProjectDetailsModal item={selectedProject} onClose={() => setSelectedProject(null)} />}
+        </>
       )}
     </div>
   );
 }
 
-// ─── Reviews Section ──────────────────────────────────────────
-function ReviewsSection({ userId }) {
-  const [reviews, setReviews] = useState([]);
-  const [stats, setStats] = useState({ count: 0, average: 0 });
+// ─── Project Details Modal ─────────────────────────────────────
+function ProjectDetailsModal({ item, onClose }) {
+  if (!item) return null;
 
-  useEffect(() => {
-    api.getReviews(userId).then(setReviews).catch(() => {});
-    api.getReviewStats(userId).then(setStats).catch(() => {});
-  }, [userId]);
-
-  if (stats.count === 0 && reviews.length === 0) return null;
-
+  const getTechs = () => {
+    try {
+      if (Array.isArray(item.technologies)) return item.technologies;
+      if (typeof item.technologies === 'string' && item.technologies.trim()) return JSON.parse(item.technologies);
+    } catch(e) {}
+    return [];
+  };
+  
+  const techs = getTechs();
+  
   return (
-    <div className="card p-6 mt-5">
-      <div className="flex items-center justify-between mb-5">
-        <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-          <svg className="w-5 h-5 text-amber-500" fill="currentColor" viewBox="0 0 20 20"><path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" /></svg>
-          Отзывы
-        </h2>
-        <div className="flex items-center gap-2">
-          <StarRating value={Math.round(stats.average)} readonly />
-          <span className="text-sm font-bold text-slate-600">{stats.average.toFixed(1)}</span>
-          <span className="text-xs text-slate-400">({stats.count})</span>
-        </div>
-      </div>
+    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-slate-900/40 backdrop-blur-md animate-fade-in" onClick={onClose} />
+      
+      <div className="relative w-full max-w-4xl max-h-[92vh] bg-white rounded-[2rem] shadow-2xl overflow-hidden animate-scale-in flex flex-col">
+        {/* Header with Close */}
+        <button onClick={onClose} className="absolute top-4 right-4 z-10 p-2 bg-white/10 hover:bg-white/30 backdrop-blur-md rounded-full text-white transition-all">
+          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
 
-      <div className="space-y-3">
-        {reviews.map(r => (
-          <div key={r.id} className="p-4 bg-slate-50 rounded-xl">
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-400 to-violet-500 flex items-center justify-center">
-                  <span className="text-white font-bold text-[10px]">{r.reviewerName?.charAt(0)}</span>
-                </div>
-                <span className="text-sm font-bold text-slate-800">{r.reviewerName}</span>
+        <div className="overflow-y-auto scrollbar-thin flex-1">
+          {/* Hero Banner - COMPACTED */}
+          <div className="h-[200px] sm:h-[300px] relative shrink-0">
+            {item.imageUrl ? (
+              <img src={item.imageUrl} className="w-full h-full object-cover" alt={item.title} />
+            ) : (
+              <div className="w-full h-full bg-gradient-to-br from-indigo-600 to-violet-700 flex items-center justify-center">
+                <span className="text-white font-black text-6xl opacity-20">{item.title?.charAt(0)}</span>
               </div>
-              <StarRating value={r.rating} readonly />
+            )}
+            <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-transparent to-transparent opacity-70" />
+            <div className="absolute bottom-6 left-8 right-8">
+               <div className="flex flex-wrap gap-2 mb-2">
+                 {item.role && <span className="px-3 py-1 bg-indigo-500 text-white rounded-lg text-[8px] font-black uppercase tracking-widest">{item.role}</span>}
+                 {techs.slice(0,3).map((t, idx) => (
+                   <span key={idx} className="px-3 py-1 bg-white/20 backdrop-blur-md text-white rounded-lg text-[8px] font-black uppercase border border-white/20">{t}</span>
+                 ))}
+               </div>
+               <h2 className="text-3xl sm:text-4xl font-black text-white tracking-tight leading-tight">{item.title}</h2>
             </div>
-            {r.comment && <p className="text-sm text-slate-600 leading-relaxed">{r.comment}</p>}
-            {r.taskTitle && <p className="text-xs text-slate-400 mt-2">Задача: {r.taskTitle}</p>}
           </div>
-        ))}
+
+          {/* Content Body - TIGHTER PADDING */}
+          <div className="p-6 lg:p-10 grid grid-cols-1 lg:grid-cols-3 gap-8">
+            <div className="lg:col-span-2 space-y-8">
+              <div>
+                <h3 className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-4 flex items-center gap-3">
+                  <span className="w-8 h-px bg-slate-200" /> О проекте
+                </h3>
+                <p className="text-base text-slate-600 leading-relaxed font-medium whitespace-pre-wrap">
+                  {item.description || 'Клиент не предоставил подробное описание проекта.'}
+                </p>
+              </div>
+
+              {item.achievements && (
+                <div className="p-6 bg-indigo-50/50 rounded-2xl border border-indigo-100 flex gap-5 items-start relative overflow-hidden group">
+                  <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center shadow-md shrink-0">
+                    <span className="text-xl">⚡</span>
+                  </div>
+                  <div>
+                    <h4 className="text-[8px] font-black text-indigo-600 uppercase tracking-widest mb-1">Результат</h4>
+                    <p className="text-base text-slate-800 font-bold leading-snug">{item.achievements}</p>
+                  </div>
+                </div>
+              )}
+
+              {item.reviewText && (
+                <div className="p-8 bg-slate-900 rounded-3xl shadow-lg relative overflow-hidden">
+                   <div className="absolute top-0 right-0 p-6 opacity-5">
+                      <svg className="w-16 h-16 text-white" fill="currentColor" viewBox="0 0 24 24"><path d="M14.017 21L14.017 18C14.017 16.8954 14.9124 16 16.017 16H19.017C19.5693 16 20.017 15.5523 20.017 15V9C20.017 8.44772 19.5693 8 19.017 8H16.017C15.4647 8 15.017 8.44772 15.017 9V12C15.017 12.5523 14.5693 13 14.017 13H12.017V21H14.017ZM6.017 21L6.017 18C6.017 16.8954 6.91243 16 8.017 16H11.017C11.5693 16 12.017 15.5523 12.017 15V9C12.017 8.44772 11.5693 8 11.017 8H8.017C7.46472 8 7.017 8.44772 7.017 9V12C7.017 12.5523 6.56929 13 6.017 13H4.017V21H6.017Z" /></svg>
+                   </div>
+                   <div className="relative z-10">
+                      <p className="text-lg text-white font-medium italic mb-6 leading-relaxed">"{item.reviewText}"</p>
+                      <div className="flex items-center gap-3">
+                         <div className="w-10 h-10 bg-indigo-500 rounded-full flex items-center justify-center text-white text-xs font-black">
+                            {item.reviewAuthor?.charAt(0) || 'K'}
+                         </div>
+                         <div>
+                            <p className="text-white font-bold text-[11px] uppercase tracking-wider">{item.reviewAuthor || 'Заказчик'}</p>
+                            <p className="text-indigo-400 text-[9px] font-black uppercase tracking-tighter">Рекомендация</p>
+                         </div>
+                      </div>
+                   </div>
+                </div>
+              )}
+
+              {/* Gallery - COMPACTED */}
+              {item.galleryUrls && item.galleryUrls.length > 0 && (
+                <div>
+                  <h3 className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-6 flex items-center gap-3">
+                    <span className="w-8 h-px bg-slate-200" /> Визуализация
+                  </h3>
+                  <div className="columns-1 sm:columns-2 gap-4 space-y-4">
+                    {item.galleryUrls.map((url, i) => (
+                      <div key={i} className="rounded-2xl overflow-hidden border border-slate-100 shadow-sm">
+                        <img src={url} className="w-full h-auto object-cover" alt={`Gallery ${i}`} />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Sidebar info - COMPACTED */}
+            <div className="space-y-8">
+               {techs.length > 0 && (
+                 <div>
+                    <h4 className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-4 underline decoration-indigo-500 underline-offset-4 decoration-2">Технологии</h4>
+                    <div className="flex flex-wrap gap-1.5">
+                       {techs.map((t, i) => (
+                         <span key={i} className="px-3 py-1.5 bg-slate-50 text-slate-700 rounded-lg text-[9px] font-bold uppercase border border-slate-100 tracking-tight">{t}</span>
+                       ))}
+                    </div>
+                 </div>
+               )}
+
+               {item.link && (
+                 <div className="pt-4 border-t border-slate-100">
+                    <h4 className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-4 text-center">Проект в сети</h4>
+                    <a href={item.link} target="_blank" rel="noreferrer" className="flex items-center justify-center gap-2 w-full py-4 bg-slate-900 text-white rounded-xl text-[9px] font-black uppercase tracking-widest hover:bg-indigo-600 transition-all shadow-lg active:scale-95 group">
+                      Live Preview
+                      <svg className="w-3.5 h-3.5 transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+                    </a>
+                 </div>
+               )}
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );
 }
+
 
 // ─── Task Form (Fullscreen Modal) ─────────────────────────────
 function TaskFormModal({ isOpen, onClose, initial, onSubmit, submitLabel }) {
@@ -770,7 +857,34 @@ function TaskFormModal({ isOpen, onClose, initial, onSubmit, submitLabel }) {
             )}
           </div>
 
-          <div className="flex gap-3 pt-4 border-t border-slate-100">
+            {/* Customer Review */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="md:col-span-2">
+                <label className="block text-sm font-black text-slate-700 uppercase tracking-widest mb-2 flex items-center gap-2">
+                   Отзыв заказчика
+                   <span className="text-[8px] font-black bg-indigo-100 text-indigo-600 px-2 py-0.5 rounded-full uppercase tracking-normal">Опционально</span>
+                </label>
+                <textarea
+                  value={form.reviewText}
+                  onChange={e => setForm({ ...form, reviewText: e.target.value })}
+                  className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl focus:ring-2 focus:ring-indigo-500 transition-all outline-none resize-none font-medium text-slate-600 italic"
+                  rows="3"
+                  placeholder="«Работой очень доволен, всё сделано в срок и на высшем уровне...»"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-sm font-black text-slate-700 uppercase tracking-widest mb-2">Автор отзыва (Имя, Должность)</label>
+                <input
+                  type="text"
+                  value={form.reviewAuthor}
+                  onChange={e => setForm({ ...form, reviewAuthor: e.target.value })}
+                  className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl focus:ring-2 focus:ring-indigo-500 transition-all outline-none font-bold text-slate-700"
+                  placeholder="Иван Иванов, СЕО ресторанной сети"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-3 pt-6 border-t border-slate-100">
             <button type="submit" className="btn-primary flex-1">{submitLabel}</button>
             <button type="button" onClick={onClose} className="btn-secondary flex-1">Отмена</button>
           </div>
@@ -1196,6 +1310,75 @@ export default function Profile() {
             )}
           </div>
 
+          {/* Premium Status / Upgrade Card (Students Only) */}
+          {currentUser.role === 'student' && (
+            currentUser.isPremium ? (
+                <div className="card p-5 mb-5 bg-gradient-to-br from-amber-500 to-orange-600 border-0 shadow-xl relative overflow-hidden group">
+                  <div className="absolute -right-4 -top-4 w-24 h-24 bg-white/20 rounded-full blur-2xl animate-pulse" />
+                  <div className="relative z-10 flex items-center gap-4">
+                    <div className="w-12 h-12 bg-white/20 backdrop-blur-md rounded-2xl flex items-center justify-center text-white text-2xl shadow-inner">
+                      <svg className="w-6 h-6" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-black text-white uppercase tracking-tight">Premium статус</h3>
+                      <p className="text-[10px] font-bold text-amber-100 uppercase mt-0.5">Активен до {new Date(currentUser.premiumUntil).toLocaleDateString()}</p>
+                    </div>
+                    <button onClick={() => setShowWallet(true)} className="ml-auto w-8 h-8 flex items-center justify-center bg-white/20 hover:bg-white/30 rounded-lg text-white transition-colors">
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4"/></svg>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="card p-6 mb-5 bg-[#0B0F1A] border border-white/5 shadow-2xl relative overflow-hidden group cursor-pointer hover:shadow-indigo-500/10 transition-all duration-500" onClick={() => setShowWallet(true)}>
+                  <div className="absolute top-0 right-0 w-48 h-48 bg-indigo-500/10 rounded-full -mr-24 -mt-24 blur-3xl group-hover:bg-indigo-500/20 transition-all duration-700" />
+                  <div className="absolute bottom-0 left-0 w-32 h-32 bg-amber-500/5 rounded-full -ml-16 -mb-16 blur-2xl" />
+                  
+                  <div className="relative z-10">
+                    <div className="flex items-center gap-3 mb-5">
+                      <div className="p-2.5 bg-gradient-to-br from-amber-400 via-amber-500 to-orange-600 rounded-xl shadow-[0_10px_30px_rgba(245,158,11,0.2)] animate-float">
+                        <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+                      </div>
+                      <div>
+                        <h3 className="text-base font-black text-white tracking-tight uppercase tracking-widest leading-none">ProStart <span className="text-amber-400 text-transparent bg-clip-text bg-gradient-to-r from-amber-200 to-amber-500">Premium</span></h3>
+                        <p className="text-[9px] font-bold text-slate-500 uppercase tracking-[0.2em] mt-1.5">Elite Level Access</p>
+                      </div>
+                    </div>
+  
+                    <div className="space-y-4 mb-6">
+                      {[
+                        { 
+                          icon: <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>,
+                          text: '100 откликов в месяц', sub: 'Карьерный буст х3' 
+                        },
+                        { 
+                          icon: <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-7.714 2.143L11 21l-2.286-6.857L1 12l7.714-2.143L11 3z" /></svg>,
+                          text: 'ИИ-Помощник', sub: 'Авто-оформление' 
+                        },
+                        { 
+                          icon: <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>,
+                          text: 'Топ-приоритет', sub: 'Выше конкурентов' 
+                        }
+                      ].map((b, i) => (
+                        <div key={i} className="flex gap-3 items-start group/item">
+                          <div className="w-7 h-7 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-amber-500 shrink-0 mt-0.5 group-hover/item:bg-white/10 transition-colors">
+                            {b.icon}
+                          </div>
+                          <div>
+                             <p className="text-[11px] font-black text-slate-100 leading-none">{b.text}</p>
+                             <p className="text-[9px] font-bold text-slate-500 mt-1 uppercase tracking-tighter">{b.sub}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+  
+                    <button className="relative w-full py-4 bg-gradient-to-r from-amber-400 to-orange-600 text-slate-900 rounded-2xl text-[10px] font-black uppercase tracking-[0.2em] shadow-lg shadow-amber-500/10 active:scale-95 transition-all flex items-center justify-center gap-2 overflow-hidden after:content-[''] after:absolute after:top-0 after:-left-full after:w-full after:h-full after:bg-gradient-to-r after:from-transparent after:via-white/20 after:to-transparent after:skew-x-[-20deg] hover:after:left-full after:transition-all after:duration-1000">
+                      АКТИВИРОВАТЬ
+                    </button>
+                  </div>
+                </div>
+              )
+          )}
+
           {/* Portfolio for students */}
           {currentUser.role === 'student' && <PortfolioSection currentUser={currentUser} />}
 
@@ -1278,7 +1461,7 @@ export default function Profile() {
                               className="btn-secondary text-xs px-3 py-1.5 relative"
                             >
                               Отклики
-                              {(task.applicants?.length > 0) && (
+                              {(task.status === 'Open' && task.applicants?.length > 0) && (
                                 <span className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-indigo-500 text-white text-[10px] rounded-full flex items-center justify-center font-bold">
                                   {task.applicants.length}
                                 </span>
@@ -1397,5 +1580,143 @@ export default function Profile() {
         </div>
       </Modal>
     </div>
+  );
+}
+
+// ─── Portfolio Form Component ─────────────────────────────────
+function PortfolioForm({ 
+  onSubmit, 
+  submitLabel, 
+  form, 
+  setForm, 
+  currentUser, 
+  generating, 
+  handleGenerateAI, 
+  coverFile, 
+  setCoverFile, 
+  editingItem, 
+  galleryFiles, 
+  setGalleryFiles, 
+  loading,
+  onCancel
+}) {
+  return (
+    <form onSubmit={onSubmit} className="bg-white rounded-[2rem] border border-slate-100 p-8 shadow-sm flex flex-col gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="form-group md:col-span-2 flex items-end gap-3">
+          <div className="flex-1">
+            <label className="form-label text-sm">Название проекта *</label>
+            <input className="input-field text-base" value={form.title} onChange={e => setForm(f => ({ ...f, title: e.target.value }))} placeholder="Например: Редизайн приложения банка" required />
+          </div>
+          {currentUser.isPremium && (
+            <button 
+              type="button" 
+              onClick={handleGenerateAI}
+              disabled={generating}
+              className="px-6 py-4 bg-gradient-to-r from-indigo-600 to-violet-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:scale-105 transition-all shadow-lg shadow-indigo-500/20 disabled:opacity-50"
+            >
+              {generating ? '...' : 'Авто-заполнение ✨'}
+            </button>
+          )}
+        </div>
+        <div className="form-group">
+          <label className="form-label text-sm">Ваша роль</label>
+          <input className="input-field text-base" value={form.role} onChange={e => setForm(f => ({ ...f, role: e.target.value }))} placeholder="Frontend разработчик, UI/UX дизайнер..." />
+        </div>
+        <div className="form-group">
+          <label className="form-label text-sm">Ссылка на проект</label>
+          <input className="input-field text-base" value={form.url} onChange={e => setForm(f => ({ ...f, url: e.target.value }))} placeholder="https://..." />
+        </div>
+        <div className="form-group md:col-span-2">
+          <label className="form-label text-sm">Технологии (через запятую)</label>
+          <input className="input-field text-base" value={form.technologies} onChange={e => setForm(f => ({ ...f, technologies: e.target.value }))} placeholder="React, Node.js, Figma, TailwindCSS..." />
+        </div>
+        <div className="form-group md:col-span-2">
+          <label className="form-label text-sm">Описание проекта</label>
+          <textarea className="input-field text-base h-24 resize-none" value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))} placeholder="Какую проблему решал проект? Какой был процесс работы?" />
+        </div>
+        <div className="form-group md:col-span-2">
+          <label className="form-label text-sm">Ключевые достижения</label>
+          <textarea className="input-field text-base h-24 resize-none" value={form.achievements} onChange={e => setForm(f => ({ ...f, achievements: e.target.value }))} placeholder="Например: Ускорил загрузку на 30%, нарисовал 50 экранов..." />
+        </div>
+
+        {/* Customer Review Section */}
+        <div className="md:col-span-2 space-y-4 pt-4 border-t border-slate-50">
+          <div className="flex items-center gap-2 mb-2">
+             <span className="w-8 h-px bg-indigo-200" />
+             <p className="text-[10px] font-black uppercase text-indigo-500 tracking-[0.2em]">Отзыв заказчика</p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+             <div className="md:col-span-2">
+               <textarea 
+                 className="input-field text-sm h-20 resize-none italic bg-slate-50/50" 
+                 value={form.reviewText} 
+                 onChange={e => setForm(f => ({ ...f, reviewText: e.target.value }))} 
+                 placeholder="«Работой очень доволен, всё сделано в срок...»" 
+               />
+             </div>
+             <div className="md:col-span-2">
+               <input 
+                 type="text" 
+                 className="input-field text-xs font-bold" 
+                 value={form.reviewAuthor} 
+                 onChange={e => setForm(f => ({ ...f, reviewAuthor: e.target.value }))} 
+                 placeholder="Имя заказчика и его роль (например: Иван С., CEO TechCorp)" 
+               />
+             </div>
+          </div>
+        </div>
+        
+        {/* Media Upload */}
+        <div className="md:col-span-2 border-t border-slate-100 pt-6">
+           <label className="form-label text-sm mb-4">Медиафайлы проекта</label>
+           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+              <div>
+                 <span className="text-xs font-bold text-slate-400 uppercase tracking-widest block mb-2">Обложка</span>
+                 <label htmlFor="cover-upload" className="cursor-pointer inline-block py-2 px-4 rounded-xl text-sm font-semibold bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition-colors">
+                   Выберите файл
+                 </label>
+                 <input id="cover-upload" type="file" accept="image/*" onChange={e => setCoverFile(e.target.files[0])} className="hidden" />
+                 {coverFile ? (
+                   <div className="mt-2 flex items-center gap-2">
+                      <span className="w-8 h-8 flex items-center justify-center bg-indigo-100 text-indigo-600 rounded-lg text-[10px] font-black underline truncate max-w-[100px]">{coverFile.name}</span>
+                      <span className="text-[9px] text-indigo-600 font-bold uppercase tracking-widest">Новая</span>
+                   </div>
+                 ) : editingItem?.imageUrl ? (
+                    <div className="mt-2 flex items-center gap-2">
+                       <img src={editingItem.imageUrl} className="w-10 h-10 rounded-lg object-cover border-2 border-white shadow-sm" alt="Current" />
+                       <span className="text-[9px] text-slate-400 font-bold uppercase tracking-widest">Текущая</span>
+                    </div>
+                 ) : (
+                   <p className="text-xs text-slate-400 mt-2">Файл не выбран</p>
+                 )}
+              </div>
+              <div>
+                 <span className="text-xs font-bold text-slate-400 uppercase tracking-widest block mb-2">Галерея (до 5 фото)</span>
+                 <label htmlFor="gallery-upload" className="cursor-pointer inline-block py-2 px-4 rounded-xl text-sm font-semibold bg-violet-50 text-violet-700 hover:bg-violet-100 transition-colors">
+                   Выбрать файлы
+                 </label>
+                 <input id="gallery-upload" type="file" multiple accept="image/*" onChange={e => setGalleryFiles(Array.from(e.target.files).slice(0,5))} className="hidden" />
+                 {galleryFiles.length > 0 ? (
+                   <p className="text-xs text-indigo-600 mt-2 font-medium">{galleryFiles.length} новых фото</p>
+                 ) : editingItem?.galleryUrls?.length > 0 ? (
+                    <div className="mt-2 flex gap-1 items-center">
+                       {editingItem.galleryUrls.map((u, i) => (
+                          <img key={i} src={u} className="w-8 h-8 rounded-md object-cover border border-white" alt="" />
+                       ))}
+                       <span className="text-[9px] text-slate-400 font-bold uppercase tracking-widest ml-1">Текущие</span>
+                    </div>
+                 ) : (
+                   <p className="text-xs text-slate-400 mt-2">0 фото выбрано</p>
+                 )}
+              </div>
+           </div>
+        </div>
+      </div>
+      <div className="flex gap-4 pt-4 border-t border-slate-100">
+        <button type="submit" disabled={loading} className="btn-primary py-4 text-sm flex-1">{loading ? 'Публикация...' : submitLabel}</button>
+        <button type="button" onClick={onCancel} className="btn-secondary py-4 text-sm flex-1">Отмена</button>
+      </div>
+    </form>
   );
 }

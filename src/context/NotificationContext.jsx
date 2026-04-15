@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useCallback } from 'react';
+import { createContext, useContext, useState, useCallback, useEffect } from 'react';
 
 const NotificationContext = createContext(null);
 
@@ -21,6 +21,15 @@ export function NotificationProvider({ children }) {
   const removeNotification = useCallback((id) => {
     setNotifications(prev => prev.filter(n => n.id !== id));
   }, []);
+
+  useEffect(() => {
+    const handleAppNotification = (e) => {
+      const { title, message } = e.detail;
+      addNotification(`${title}: ${message}`, 'info');
+    };
+    window.addEventListener('app_notification', handleAppNotification);
+    return () => window.removeEventListener('app_notification', handleAppNotification);
+  }, [addNotification]);
 
   const notify = {
     success: (msg, dur) => addNotification(msg, 'success', dur),

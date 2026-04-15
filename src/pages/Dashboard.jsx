@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { calculateStudentLevel, getApplicantIds, getRankProgress, getDifficultyLabel, getAllowedDifficulties } from '../lib/db';
 import { api } from '../lib/api';
+import { ReviewsSection } from '../components/ui/Reviews';
 
 // ─── Star Rating Display ──────────────────────────────────────
 function Stars({ rating, size = 'w-4 h-4' }) {
@@ -18,7 +19,7 @@ function Stars({ rating, size = 'w-4 h-4' }) {
 }
 
 // ─── Student Dashboard ────────────────────────────────────────
-function StudentDashboard({ currentUser, tasks, navigate, openSupport }) {
+function StudentDashboard({ currentUser, tasks = [], navigate, openSupport }) {
   const navigateToSupport = async () => {
     const chat = await openSupport();
     if (chat) navigate('/messenger', { state: { chatId: chat.id } });
@@ -87,10 +88,75 @@ function StudentDashboard({ currentUser, tasks, navigate, openSupport }) {
           </div>
         </div>
       </div>
+      {/* Premium Promo Banner */}
+      {!currentUser.isPremium && currentUser.role === 'student' && (
+        <div 
+          className="bg-[#0B0F1A] rounded-[3rem] p-8 md:p-12 relative overflow-hidden shadow-2xl group hover:shadow-indigo-500/10 transition-all duration-700 cursor-pointer mb-8 border border-white/5"
+          onClick={() => navigate('/profile')}
+        >
+          {/* Abstract Background Decor */}
+          <div className="absolute top-0 right-0 w-[500px] h-[500px] bg-indigo-600/10 rounded-full blur-[120px] -mr-64 -mt-64" />
+          <div className="absolute bottom-0 left-0 w-64 h-64 bg-amber-500/5 rounded-full blur-[80px] -ml-20 -mb-20" />
+          
+          <div className="relative z-10 flex flex-col lg:flex-row items-center justify-between gap-12">
+             <div className="flex flex-col md:flex-row items-center gap-10 text-center md:text-left flex-1">
+                <div className="relative shrink-0">
+                  <div className="w-24 h-24 bg-gradient-to-br from-amber-200 via-amber-500 to-orange-600 rounded-[2.5rem] flex items-center justify-center shadow-[0_20px_50px_rgba(245,158,11,0.3)] animate-float">
+                     <svg className="w-12 h-12 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-7.714 2.143L11 21l-2.286-6.857L1 12l7.714-2.143L11 3z" />
+                     </svg>
+                  </div>
+                </div>
+                <div>
+                   <div className="flex items-center gap-3 mb-3 justify-center md:justify-start">
+                      <span className="px-3 py-1 bg-amber-500/10 text-amber-500 rounded-lg text-[9px] font-black uppercase tracking-widest border border-amber-500/20">Exclusive Upgrade</span>
+                   </div>
+                   <h2 className="text-4xl md:text-5xl font-black text-white tracking-tighter leading-none mb-4">
+                      PROSTART <span className="bg-gradient-to-r from-amber-200 to-amber-500 bg-clip-text text-transparent">PREMIUM</span>
+                   </h2>
+                   <p className="text-slate-500 text-sm font-semibold max-w-md leading-relaxed">
+                      Станьте заметнее для топовых работодателей и автоматизируйте рутину с помощью ИИ.
+                   </p>
+                </div>
+             </div>
+
+             <div className="flex flex-wrap items-center justify-center lg:justify-end gap-10 lg:gap-14">
+                {[
+                  { 
+                    icon: <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>,
+                    label: '100 откликов', sub: 'Вместо базовых 30' 
+                  },
+                  { 
+                    icon: <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>,
+                    label: 'Топ-приоритет', sub: 'Выше всех в списке' 
+                  },
+                  { 
+                    icon: <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.341A8.001 8.001 0 0012 3a8.001 8.001 0 00-7.428 12.341l-.428 1.428a2 2 0 002.57 2.57l1.428-.428A8.001 8.001 0 0012 21a8.001 8.001 0 007.428-5.659l1.428.428a2 2 0 002.57-2.57l-.428-1.428z" /></svg>,
+                    label: 'ИИ-Помощник', sub: 'Авто-оформление' 
+                  }
+                ].map((item, i) => (
+                  <div key={i} className="flex flex-col items-center group/item">
+                     <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-amber-500 mb-3 group-hover/item:scale-110 transition-transform">
+                        {item.icon}
+                     </div>
+                     <p className="text-white font-bold text-xs uppercase tracking-widest">{item.label}</p>
+                     <p className="text-slate-500 text-[10px] font-bold mt-1 uppercase tracking-tighter">{item.sub}</p>
+                  </div>
+                ))}
+             </div>
+
+             <div className="lg:pl-6 border-l border-white/5 h-full flex items-center shrink-0">
+                <button className="px-10 py-5 bg-gradient-to-r from-amber-400 to-amber-600 text-slate-900 rounded-2xl font-black text-xs uppercase tracking-[0.2em] shadow-xl hover:shadow-amber-500/20 active:scale-95 transition-all">
+                   АКТИВИРОВАТЬ
+                </button>
+             </div>
+          </div>
+        </div>
+      )}
 
       {/* Bento Grid */}
       <div className="grid grid-cols-1 md:grid-cols-4 lg:grid-cols-6 gap-6">
-        
+
         {/* Level Progress Card */}
         <div className="md:col-span-4 lg:col-span-4 bg-slate-900 rounded-[2.5rem] p-10 relative overflow-hidden group shadow-2xl shadow-slate-900/20">
           <div className="absolute top-0 right-0 w-[400px] h-[400px] bg-gradient-to-br from-indigo-500/20 to-transparent rounded-full blur-[80px] -mr-32 -mt-32" />
@@ -232,6 +298,7 @@ function StudentDashboard({ currentUser, tasks, navigate, openSupport }) {
             Перейти на биржу
           </button>
 
+
           <div className="mt-8 bg-slate-900 rounded-[2.5rem] p-8 text-white relative overflow-hidden group">
              <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/20 rounded-full blur-3xl -mr-16 -mt-16 group-hover:scale-150 transition-transform duration-700" />
              <h3 className="text-xl font-black mb-2 relative z-10">Помощь</h3>
@@ -243,12 +310,14 @@ function StudentDashboard({ currentUser, tasks, navigate, openSupport }) {
         </div>
 
       </div>
+
+      <ReviewsSection userId={currentUser.id} />
     </>
   );
 }
 
 // ─── Company Dashboard ────────────────────────────────────────
-function CompanyDashboard({ currentUser, tasks, users, navigate, openSupport }) {
+function CompanyDashboard({ currentUser, tasks = [], users = [], mentorshipOffers = [], navigate, openSupport }) {
   const navigateToSupport = async () => {
     const chat = await openSupport();
     if (chat) navigate('/messenger', { state: { chatId: chat.id } });
@@ -306,6 +375,30 @@ function CompanyDashboard({ currentUser, tasks, users, navigate, openSupport }) 
           </div>
         </div>
       </div>
+
+      
+      {/* Mentorship Invitations */}
+      {mentorshipOffers.length > 0 && (
+        <div className="mb-10 animate-fade-in">
+           <div className="flex items-center gap-3 mb-4">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+              <h3 className="text-xs font-black uppercase tracking-[0.2em] text-slate-400">Входящие приглашения ({mentorshipOffers.length})</h3>
+           </div>
+           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {mentorshipOffers.map(offer => (
+                <div key={offer.offer_id} className="bg-white border-2 border-amber-500/20 rounded-[2rem] p-6 shadow-xl shadow-amber-500/5 hover:border-amber-500 transition-all group">
+                   <div className="flex items-center justify-between mb-4">
+                      <span className="text-[10px] font-black text-amber-600 bg-amber-50 px-3 py-1 rounded-lg uppercase">Offer #{offer.offer_id}</span>
+                      <span className="text-[10px] font-bold text-slate-400">{offer.share_pct}% Share</span>
+                   </div>
+                   <h4 className="font-black text-slate-900 mb-1 line-clamp-1">{offer.task_title}</h4>
+                   <p className="text-xs text-slate-500 mb-6">Студент: <span className="text-indigo-600 font-bold">{offer.other_name}</span></p>
+                   <button onClick={() => navigate(`/task/${offer.task_id}`)} className="w-full py-4 bg-slate-900 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-indigo-600 transition-all">Рассмотреть проект</button>
+                </div>
+              ))}
+           </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-4 lg:grid-cols-6 gap-6 mb-12">
         
@@ -404,9 +497,11 @@ function CompanyDashboard({ currentUser, tasks, users, navigate, openSupport }) 
                     <div className="min-w-0">
                       <p className="text-base font-black text-slate-900 truncate group-hover:text-amber-600 transition-colors">{task.title}</p>
                       <div className="flex items-center gap-3 mt-1.5">
-                        <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider">
-                          {task.applicants?.length || 0} откликов
-                        </span>
+                        {task.status === 'Open' && (
+                          <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider">
+                            {task.applicants?.length || 0} откликов
+                          </span>
+                        )}
                         <div className="w-1 h-1 rounded-full bg-slate-200" />
                         {task.budget && <span className="text-[10px] font-black text-emerald-600 uppercase tracking-widest">{task.budget.toLocaleString('ru')} ₽</span>}
                       </div>
@@ -469,20 +564,28 @@ function CompanyDashboard({ currentUser, tasks, users, navigate, openSupport }) 
         </div>
 
       </div>
+
+      <ReviewsSection userId={currentUser.id} />
     </>
   );
 }
 
 // ─── Mentor Dashboard ─────────────────────────────────────────
-function MentorDashboard({ currentUser, tasks, users, navigate, openSupport }) {
+function MentorDashboard({ currentUser, tasks = [], users = [], mentorshipOffers = [], navigate, openSupport }) {
+  const offers = useMemo(() => 
+    (mentorshipOffers || []).filter(o => o.status === 'pending' && o.mentor_id === currentUser.id),
+    [mentorshipOffers, currentUser.id]
+  );
   const navigateToSupport = async () => {
     const chat = await openSupport();
     if (chat) navigate('/messenger', { state: { chatId: chat.id } });
   };
   
-  const students = useMemo(() => users.filter(u => u.role === 'student'), [users]);
-  const activeStudents = students.filter(s => tasks.some(t => t.assignedTo === s.id && t.status === 'In Progress'));
-  const availableTasks = useMemo(() => tasks.filter(t => t.status === 'Open').slice(0, 5), [tasks]);
+  const students = useMemo(() => (users || []).filter(u => u.role === 'student'), [users]);
+  const activeStudents = (students || []).filter(s => (tasks || []).some(t => t.assignedTo === s.id && t.status === 'In Progress'));
+  const availableTasks = useMemo(() => (tasks || []).filter(t => t.status === 'Open').slice(0, 5), [tasks]);
+  
+  const pendingCount = offers.length;
 
   return (
     <>
@@ -637,7 +740,7 @@ function MentorDashboard({ currentUser, tasks, users, navigate, openSupport }) {
                </p>
             </div>
             <button onClick={navigateToSupport} className="px-10 py-5 bg-white text-slate-900 rounded-[1.5rem] font-black text-xs uppercase tracking-widest shadow-xl hover:shadow-white/10 active:scale-95 transition-all w-full md:w-auto">
-               Связаться с куратором
+               Связаться с поддержкой
             </button>
          </div>
       </div>
@@ -663,7 +766,7 @@ function AdminDashboardInfo({ navigate }) {
 
 // ─── Main Dashboard ───────────────────────────────────────────
 export default function Dashboard() {
-  const { currentUser, tasks, users, loading, openSupport } = useApp();
+  const { currentUser, tasks, users, mentorshipOffers, loading, openSupport } = useApp();
   const navigate = useNavigate();
 
   const handleSupport = async () => {
@@ -682,7 +785,7 @@ export default function Dashboard() {
         )}
         
         {currentUser.role === 'company' && (
-          <CompanyDashboard currentUser={currentUser} tasks={tasks} users={users} navigate={navigate} openSupport={openSupport} />
+          <CompanyDashboard currentUser={currentUser} tasks={tasks} users={users} mentorshipOffers={mentorshipOffers} navigate={navigate} openSupport={openSupport} />
         )}
         
         {currentUser.role === 'mentor' && (

@@ -182,8 +182,8 @@ router.post('/direct/:userId', auth, async (req, res) => {
 
     // Prevent students from initiating direct chats with companies
     if (req.user.role === 'student') {
-      const otherUser = await pool.query('SELECT role FROM users WHERE user_id = $1', [otherUserId]);
-      if (otherUser.rows[0]?.role === 'company') {
+      const otherUser = await pool.query('SELECT role_id FROM users WHERE user_id = $1', [otherUserId]);
+      if (otherUser.rows[0]?.role_id === 3) {
         return res.status(403).json({ error: 'Вы не можете начать чат с компанией напрямую. Дождитесь отклика по задаче.' });
       }
     }
@@ -324,6 +324,12 @@ router.post('/:id/read', auth, async (req, res) => {
       'UPDATE messages SET is_read = TRUE WHERE chat_id = $1 AND sender_id != $2 AND is_read = FALSE',
       [chatId, req.user.userId]
     );
+    
+    // Notify others that messages were read
+    if (req.io) {
+      req.io.emit('messages_read', { chatId, readerId: req.user.userId });
+    }
+
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: 'Ошибка сервера.' });

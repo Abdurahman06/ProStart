@@ -1,13 +1,18 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useApp } from '../../context/AppContext';
 import { getRoleName } from '../../lib/db';
 
 export default function Header() {
-  const { currentUser, logout, openSupport } = useApp();
+  const { 
+    currentUser, logout, openSupport, unreadCount, 
+    notifications, unreadNotificationsCount, markNotificationRead, clearAllNotifications 
+  } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const notifRef = useRef(null);
 
   const handleLogout = () => {
     logout();
@@ -18,6 +23,22 @@ export default function Header() {
     const chat = await openSupport();
     if (chat) navigate('/messenger', { state: { chatId: chat.id } });
     setMenuOpen(false);
+  };
+
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (notifRef.current && !notifRef.current.contains(event.target)) {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const handleNotifClick = (n) => {
+    markNotificationRead(n.id);
+    if (n.link) navigate(n.link);
+    setNotifOpen(false);
   };
 
   const isActive = (path) => location.pathname === path;
@@ -96,8 +117,13 @@ export default function Header() {
                   Профиль
                   {isActive('/profile') && <span className="absolute bottom-0 left-0 w-full h-0.5 bg-indigo-600 rounded-t-full"></span>}
                 </Link>
-                <Link to="/messenger" className={linkClass('/messenger')}>
+                <Link to="/messenger" className={`${linkClass('/messenger')} flex items-center gap-1.5`}>
                   Сообщения
+                  {unreadCount > 0 && (
+                    <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-black text-white shadow-sm ring-2 ring-white">
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
+                  )}
                   {isActive('/messenger') && <span className="absolute bottom-0 left-0 w-full h-0.5 bg-indigo-600 rounded-t-full"></span>}
                 </Link>
               </>
@@ -107,7 +133,68 @@ export default function Header() {
           {/* Auth Buttons */}
           <div className="hidden md:flex items-center gap-4">
             {currentUser ? (
-              <div className="flex items-center gap-4 bg-white/50 px-2 py-1.5 rounded-2xl border border-slate-100 shadow-sm">
+              <div className="flex items-center gap-4 bg-white/50 px-2 py-1.5 rounded-2xl border border-slate-100 shadow-sm relative">
+                
+                {/* Notifications Bell */}
+                <div className="relative" ref={notifRef}>
+                  <button 
+                    onClick={() => setNotifOpen(!notifOpen)}
+                    className={`p-2 rounded-xl transition-all ${notifOpen ? 'bg-indigo-50 text-indigo-600' : 'text-slate-400 hover:text-indigo-600 hover:bg-indigo-50'}`}
+                  >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" /></svg>
+                    {unreadNotificationsCount > 0 && (
+                      <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-rose-500 rounded-full ring-2 ring-white"></span>
+                    )}
+                  </button>
+
+                  {/* Notification Dropdown */}
+                  {notifOpen && (
+                    <div className="absolute right-0 mt-3 w-80 bg-white rounded-3xl shadow-2xl shadow-indigo-200/50 border border-slate-100 overflow-hidden z-[60] animate-in fade-in slide-in-from-top-2 duration-200">
+                      <div className="px-5 py-4 bg-slate-50/50 border-b border-slate-100 flex items-center justify-between">
+                        <h3 className="text-xs font-black uppercase tracking-widest text-slate-900">Уведомления</h3>
+                        <button 
+                          onClick={clearAllNotifications}
+                          className="text-[9px] font-black uppercase text-rose-500 hover:text-rose-600 transition-colors"
+                        >
+                          Очистить всё
+                        </button>
+                      </div>
+                      <div className="max-h-96 overflow-y-auto">
+                        {notifications.length === 0 ? (
+                          <div className="px-6 py-10 text-center text-slate-400">
+                             <div className="text-3xl mb-2 opacity-30">🔔</div>
+                             <p className="text-xs font-bold">У вас нет новых уведомлений</p>
+                          </div>
+                        ) : (
+                          notifications.map(n => (
+                            <button
+                              key={n.id}
+                              onClick={() => handleNotifClick(n)}
+                              className={`w-full px-5 py-4 text-left border-b border-slate-50 transition-all hover:bg-indigo-50/30 relative flex gap-3 ${!n.isRead ? 'bg-indigo-50/20' : ''}`}
+                            >
+                              {!n.isRead && <div className="absolute left-0 top-0 bottom-0 w-1 bg-indigo-500"></div>}
+                              <div className={`w-8 h-8 rounded-xl shrink-0 flex items-center justify-center text-xs ${
+                                n.type === 'deal' ? 'bg-amber-100 text-amber-600' : 
+                                n.type === 'task' ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-100 text-slate-600'
+                              }`}>
+                                {n.type === 'deal' ? '🤝' : n.type === 'task' ? '🚀' : 'ℹ️'}
+                              </div>
+                              <div className="min-w-0">
+                                <p className={`text-[11px] leading-tight mb-1 ${!n.isRead ? 'font-black text-slate-900' : 'font-bold text-slate-600'}`}>{n.title}</p>
+                                <p className="text-[10px] text-slate-400 font-medium line-clamp-2">{n.message}</p>
+                                <p className="text-[9px] text-slate-300 font-bold uppercase mt-1.5">{new Date(n.createdAt).toLocaleDateString('ru', { hour: '2-digit', minute: '2-digit' })}</p>
+                              </div>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                      <div className="bg-slate-50/50 p-3 text-center border-t border-slate-100">
+                         <button onClick={() => setNotifOpen(false)} className="text-[10px] font-black uppercase text-indigo-500 hover:text-indigo-600">Закрыть</button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <div className="flex items-center gap-3 px-3">
                   <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 flex items-center justify-center shadow-md overflow-hidden border border-white/20">
                   {currentUser.avatarUrl ? (
@@ -184,7 +271,14 @@ export default function Header() {
                   <Link to="/dashboard" className="text-slate-800 font-bold py-3 text-lg border-b border-slate-100" onClick={() => setMenuOpen(false)}>Рабочий стол</Link>
                 )}
                 <Link to="/profile" className="text-slate-800 font-bold py-3 text-lg border-b border-slate-100" onClick={() => setMenuOpen(false)}>Профиль</Link>
-                <Link to="/messenger" className="text-slate-800 font-bold py-3 text-lg border-b border-slate-100" onClick={() => setMenuOpen(false)}>Сообщения</Link>
+                <Link to="/messenger" className="flex items-center justify-between text-slate-800 font-bold py-3 text-lg border-b border-slate-100" onClick={() => setMenuOpen(false)}>
+                  Сообщения
+                  {unreadCount > 0 && (
+                    <span className="flex h-6 min-w-[24px] items-center justify-center rounded-full bg-rose-500 px-1.5 text-xs font-black text-white shadow-sm">
+                      {unreadCount}
+                    </span>
+                  )}
+                </Link>
                 {currentUser?.role !== 'admin' && (
                   <button onClick={handleSupport} className="text-left text-indigo-600 font-bold py-3 text-lg border-b border-slate-100">Связаться с поддержкой</button>
                 )}

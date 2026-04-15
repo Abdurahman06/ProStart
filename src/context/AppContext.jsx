@@ -9,10 +9,18 @@ export function AppProvider({ children }) {
   const [users, setUsers] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [chats, setChats] = useState([]);
+  const [mentorshipOffers, setMentorshipOffers] = useState([]);
+  const [notifications, setNotifications] = useState([]);
   const [socket, setSocket] = useState(null);
   const [onlineUsers, setOnlineUsers] = useState({});
   const [typing, setTyping] = useState({});
   const [loading, setLoading] = useState(true);
+
+  const unreadCount = chats.reduce((total, chat) => {
+    return total + chat.messages.filter(m => !m.isRead && m.senderId !== currentUser?.id).length;
+  }, 0);
+
+  const unreadNotificationsCount = notifications.filter(n => !n.isRead).length;
 
   // Load initial data
   const refreshTasks = useCallback(async () => {
@@ -34,6 +42,26 @@ export function AppProvider({ children }) {
     }
   }, []);
 
+  const refreshMentorshipOffers = useCallback(async () => {
+    try {
+      if (!getToken()) return;
+      const offers = await api.getMentorshipOffers();
+      setMentorshipOffers(offers);
+    } catch (err) {
+      console.error('Refresh mentorship offers error:', err);
+    }
+  }, []);
+
+  const refreshNotifications = useCallback(async () => {
+    try {
+      if (!getToken()) return;
+      const data = await api.getNotifications();
+      setNotifications(data);
+    } catch (err) {
+      console.error('Refresh notifications error:', err);
+    }
+  }, []);
+
   useEffect(() => {
     async function init() {
       try {
@@ -48,8 +76,14 @@ export function AppProvider({ children }) {
           try {
             const user = await api.getMe();
             setCurrentUser(user);
-            const myChats = await api.getChats();
-            setChats(myChats);
+             const [myChats, myOffers, myNotifs] = await Promise.all([
+               api.getChats(),
+               api.getMentorshipOffers(),
+               api.getNotifications()
+             ]);
+             setChats(myChats);
+             setMentorshipOffers(myOffers);
+             setNotifications(myNotifs);
           } catch {
             clearToken();
           }
@@ -87,6 +121,12 @@ export function AppProvider({ children }) {
         });
       });
 
+      s.on('new_notification', (notification) => {
+        setNotifications(prev => [notification, ...prev]);
+        // Trigger a custom event for global toast
+        window.dispatchEvent(new CustomEvent('app_notification', { detail: notification }));
+      });
+
       s.on('new_message', ({ chatId, message }) => {
         setChats(prev => {
            const existing = prev.find(c => c.id === chatId);
@@ -95,13 +135,28 @@ export function AppProvider({ children }) {
              return prev;
            }
            return prev.map(c => {
-             if (c.id === chatId) {
-                if (c.messages.some(m => m.id === message.id)) return c;
-                return { ...c, messages: [...c.messages, message] };
-             }
-             return c;
+              if (c.id === chatId) {
+                 if (c.messages.some(m => m.id === message.id)) return c;
+                 return { ...c, messages: [...c.messages, message] };
+              }
+              return c;
            });
         });
+      });
+
+      s.on('messages_read', ({ chatId, readerId }) => {
+        setChats(prev => prev.map(c => {
+          if (c.id === chatId) {
+            // If someone else read messages, then my messages in this chat are now read
+            return {
+              ...c,
+              messages: c.messages.map(m => 
+                m.senderId !== readerId ? { ...m, isRead: true } : m
+              )
+            };
+          }
+          return c;
+        }));
       });
 
       setSocket(s);
@@ -109,7 +164,7 @@ export function AppProvider({ children }) {
     } else {
       setSocket(null);
     }
-  }, [currentUser, refreshChats]);
+  }, [currentUser, refreshChats, refreshNotifications]);
 
   // ─── Auth ───────────────────────────────────────────────────
   const login = useCallback(async (email, password) => {
@@ -141,6 +196,25 @@ export function AppProvider({ children }) {
     clearToken();
     setCurrentUser(null);
     setChats([]);
+    setNotifications([]);
+  }, []);
+
+  const markNotificationRead = useCallback(async (id) => {
+    try {
+      await api.markNotificationRead(id);
+      setNotifications(prev => prev.map(n => n.id === id ? { ...n, isRead: true } : n));
+    } catch (err) {
+      console.error('Mark notification read error:', err);
+    }
+  }, []);
+
+  const clearAllNotifications = useCallback(async () => {
+    try {
+      await api.clearAllNotifications();
+      setNotifications([]);
+    } catch (err) {
+      console.error('Clear all notifications error:', err);
+    }
   }, []);
 
   const refreshWallet = useCallback(async () => {
@@ -250,6 +324,81 @@ export function AppProvider({ children }) {
     }
   }, [refreshWallet]);
 
+  const provideInstructions = useCallback(async (taskId, instructions) => {
+    try {
+      await api.provideInstructions(taskId, instructions);
+      setTasks(prev => prev.map(t => t.id === taskId ? { ...t, instructions } : t));
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }, []);
+
+  const startTask = useCallback(async (taskId) => {
+    try {
+      const { started_at } = await api.startTask(taskId);
+      setTasks(prev => prev.map(t => t.id === taskId ? { ...t, status: 'In Progress', startedAt: started_at } : t));
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }, []);
+
+  const submitWork = useCallback(async (taskId, workResult, files) => {
+    try {
+      const formData = new FormData();
+      formData.append('workResult', workResult);
+      if (files && files.length > 0) {
+        files.forEach(f => formData.append('files', f));
+      }
+      
+      const { task: updated } = await api.submitWork(taskId, formData);
+      setTasks(prev => prev.map(t => t.id === taskId ? updated : t));
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }, []);
+
+  const requestRevision = useCallback(async (taskId, revisionNotes) => {
+    try {
+      await api.requestRevision(taskId, revisionNotes);
+      setTasks(prev => prev.map(t => t.id === taskId ? { ...t, status: 'Revision', revisionNotes } : t));
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }, []);
+
+  // ─── Mentorship ─────────────────────────────────────────────
+  const sendMentorshipOffer = useCallback(async (data) => {
+    try {
+      const offer = await api.sendMentorshipOffer(data);
+      return { success: true, offer };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }, []);
+
+  const acceptMentorshipOffer = useCallback(async (id) => {
+    try {
+      const { taskId } = await api.acceptMentorshipOffer(id);
+      await refreshTasks();
+      return { success: true, taskId };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }, [refreshTasks]);
+
+  const rejectMentorshipOffer = useCallback(async (id) => {
+    try {
+      await api.rejectMentorshipOffer(id);
+      return { success: true };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }, []);
+
   // ─── Chats ──────────────────────────────────────────────────
   const findOrCreateChatByTask = useCallback(async (taskId, targetUserId) => {
     try {
@@ -314,23 +463,31 @@ export function AppProvider({ children }) {
       await api.markAsRead(chatId);
       setChats(prev => prev.map(c => {
         if (c.id === chatId) {
-          return { ...c, messages: c.messages.map(m => ({ ...m, isRead: true })) };
+          return { 
+            ...c, 
+            messages: c.messages.map(m => 
+              (currentUser && m.senderId !== currentUser.id) ? { ...m, isRead: true } : m
+            ) 
+          };
         }
         return c;
       }));
     } catch (err) {
       console.error('Mark as read error:', err);
     }
-  }, []);
+  }, [currentUser]);
 
   return (
     <AppContext.Provider value={{
-      currentUser, users, tasks, chats, loading,
+      currentUser, users, tasks, chats, loading, unreadCount,
       onlineUsers, typing, socket,
       login, register, logout, updateProfile,
       applyToTask, publishTask, updateTask, deleteTask, assignTask, completeTask, refreshTasks,
+      provideInstructions, startTask, submitWork, requestRevision,
+      sendMentorshipOffer, acceptMentorshipOffer, rejectMentorshipOffer, refreshMentorshipOffers,
       findOrCreateChatByTask, findOrCreateDirectChat, openSupport, sendMessage, refreshChats, setChatTyping, markChatAsRead,
-      refreshWallet, deposit, buyPremium
+      refreshWallet, deposit, buyPremium, mentorshipOffers,
+      refreshNotifications, markNotificationRead, clearAllNotifications, notifications, unreadNotificationsCount
     }}>
       {children}
     </AppContext.Provider>

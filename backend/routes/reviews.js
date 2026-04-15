@@ -1,6 +1,7 @@
 const router = require('express').Router();
 const pool = require('../db/pool');
 const { auth } = require('../middleware/auth');
+const { createNotification } = require('./notifications');
 
 // ─── GET /api/reviews/user/:userId ───────────────────────────
 // Get all reviews for a specific user
@@ -74,7 +75,23 @@ router.post('/', auth, async (req, res) => {
     const t = taskCheck.rows[0];
     const isCompany = t.company_id === reviewerId;
     const isStudent = t.assigned_to === reviewerId;
-    if (!isCompany && !isStudent) {
+    
+    let isMentor = false;
+    // Also check for accepted mentorship offer
+    const mentorCheck = await pool.query(
+      'SELECT 1 FROM mentorship_offers WHERE task_id = $1 AND mentor_id = $2 AND status = \'Accepted\'',
+      [taskId, reviewerId]
+    );
+    if (mentorCheck.rows.length) isMentor = true;
+
+    // A student can also review the mentor if there was a mentorship
+    const mentorForThisTask = await pool.query(
+      'SELECT mentor_id FROM mentorship_offers WHERE task_id = $1 AND status = \'Accepted\' LIMIT 1',
+      [taskId]
+    );
+    const mentorshipParticipant = mentorForThisTask.rows.length && (reviewerId === t.assigned_to && targetId === mentorForThisTask.rows[0].mentor_id);
+
+    if (!isCompany && !isStudent && !isMentor && !mentorshipParticipant) {
       return res.status(403).json({ error: 'Вы не участник этой задачи.' });
     }
 
@@ -87,12 +104,25 @@ router.post('/', auth, async (req, res) => {
       return res.status(400).json({ error: 'Вы уже оставили отзыв по этой задаче.' });
     }
 
-    const { rows } = await pool.query(
-      `INSERT INTO reviews (task_id, reviewer_id, target_id, rating, comment)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING review_id as id, created_at as "createdAt"`,
-      [taskId, reviewerId, targetId, rating, comment || '']
-    );
+     const { rows } = await pool.query(
+       `INSERT INTO reviews (task_id, reviewer_id, target_id, rating, comment)
+        VALUES ($1, $2, $3, $4, $5)
+        RETURNING review_id as id, created_at as "createdAt"`,
+       [taskId, reviewerId, targetId, rating, comment || '']
+     );
+ 
+     // NOTIFY TARGET
+     const taskTitleRes = await pool.query('SELECT title FROM tasks WHERE task_id = $1', [taskId]);
+     const tTitle = taskTitleRes.rows[0]?.title || 'задаче';
+     
+     await createNotification(
+       targetId,
+       'Новый отзыв! ⭐',
+       `Пользователь ${req.user.name} оставил вам отзыв по задаче "${tTitle}".`,
+       'review',
+       '/profile',
+       req.io
+     );
 
     res.status(201).json({
       id: rows[0].id,
