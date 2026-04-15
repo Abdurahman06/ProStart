@@ -1,4 +1,5 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { useEffect } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { NotificationProvider } from './context/NotificationContext';
 import Header from './components/layout/Header';
@@ -13,13 +14,33 @@ import Mentors from './pages/Mentors';
 import Messenger from './pages/Messenger';
 import TaskDetails from './pages/TaskDetails';
 import StudentProfile from './pages/StudentProfile';
+import Dashboard from './pages/Dashboard';
 import NotFound from './pages/NotFound';
+
+// Admin Pages
+import AdminDashboard from './pages/admin/AdminDashboard';
+import AdminUsers from './pages/admin/AdminUsers';
+import AdminTasks from './pages/admin/AdminTasks';
 
 function PrivateRoute({ children }) {
   const { currentUser } = useApp();
   const location = useLocation();
   if (!currentUser) return <Navigate to="/login" state={{ from: location }} replace />;
   return children;
+}
+
+function AdminRoute({ children }) {
+  const { currentUser } = useApp();
+  if (!currentUser || currentUser.role !== 'admin') return <Navigate to="/" replace />;
+  return children;
+}
+
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
 }
 
 function LoadingScreen() {
@@ -55,28 +76,56 @@ function LoadingScreen() {
 }
 
 function AppRoutes() {
-  const { loading } = useApp();
+  const { loading, currentUser } = useApp();
+  const location = useLocation();
+  const hideFooter = location.pathname === '/messenger' || location.pathname.startsWith('/admin');
 
   if (loading) return <LoadingScreen />;
 
   return (
     <div className="min-h-screen flex flex-col">
+      <ScrollToTop />
       <Header />
       <main className="flex-1">
         <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/register" element={<Register />} />
+          <Route path="/" element={
+            currentUser 
+              ? <Navigate to={currentUser.role === 'admin' ? "/admin" : "/dashboard"} replace /> 
+              : <Home />
+          } />
+          <Route path="/dashboard" element={
+            <PrivateRoute>
+              {currentUser?.role === 'admin' ? <Navigate to="/admin" replace /> : <Dashboard />}
+            </PrivateRoute>
+          } />
+          <Route path="/login" element={
+            currentUser 
+              ? <Navigate to={currentUser.role === 'admin' ? "/admin" : "/dashboard"} replace /> 
+              : <Login />
+          } />
+          <Route path="/register" element={
+            currentUser 
+              ? <Navigate to={currentUser.role === 'admin' ? "/admin" : "/dashboard"} replace /> 
+              : <Register />
+          } />
+          
           <Route path="/catalog" element={<Catalog />} />
           <Route path="/mentors" element={<Mentors />} />
           <Route path="/task/:id" element={<TaskDetails />} />
           <Route path="/student/:id" element={<StudentProfile />} />
+          
           <Route path="/profile" element={<PrivateRoute><Profile /></PrivateRoute>} />
           <Route path="/messenger" element={<PrivateRoute><Messenger /></PrivateRoute>} />
+
+          {/* Admin Routes */}
+          <Route path="/admin" element={<AdminRoute><AdminDashboard /></AdminRoute>} />
+          <Route path="/admin/users" element={<AdminRoute><AdminUsers /></AdminRoute>} />
+          <Route path="/admin/tasks" element={<AdminRoute><AdminTasks /></AdminRoute>} />
+
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
-      <Footer />
+      {!hideFooter && <Footer />}
     </div>
   );
 }
@@ -92,3 +141,4 @@ export default function App() {
     </BrowserRouter>
   );
 }
+

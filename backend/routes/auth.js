@@ -10,17 +10,19 @@ const ROLE_ID = { student: 1, mentor: 2, company: 3, admin: 4 };
 // Build user object from DB row + role-specific data
 async function buildUserObject(userId) {
   const { rows } = await pool.query(
-    `SELECT u.user_id, u.name, u.email, u.role_id, u.avatar_url,
-            s.experience, s.level,
-            m.expertise,
-            c.description as company_description, c.website, c.location,
-            r.name as role_name
-     FROM users u
-     LEFT JOIN students s ON s.student_id = u.user_id
+    `SELECT u.user_id, u.name, u.email, u.role_id, u.avatar_url, u.last_seen,
+             s.experience, s.level, s.institution, s.is_premium, s.premium_until,
+             m.expertise,
+             c.description as company_description, c.website, c.location,
+             r.name as role_name,
+             w.balance, w.frozen_balance
+      FROM users u
+      LEFT JOIN students s ON s.student_id = u.user_id
      LEFT JOIN mentors m ON m.mentor_id = u.user_id
      LEFT JOIN companies c ON c.company_id = u.user_id
      LEFT JOIN admins a ON a.admin_id = u.user_id
      LEFT JOIN roles r ON r.role_id = u.role_id
+     LEFT JOIN wallets w ON w.user_id = u.user_id
      WHERE u.user_id = $1`,
     [userId]
   );
@@ -33,12 +35,25 @@ async function buildUserObject(userId) {
     email: row.email,
     role,
     avatarUrl: row.avatar_url || '',
+    lastSeen: row.last_seen || null,
+    balance: parseFloat(row.balance || 0),
+    frozenBalance: parseFloat(row.frozen_balance || 0),
   };
   if (role === 'student') {
     user.experience = row.experience || 0;
     user.level = row.level || 'Начинающий 1';
+    user.institution = row.institution || '';
+    user.isPremium = row.is_premium && new Date(row.premium_until) > new Date();
+    user.premiumUntil = row.premium_until;
+    
+    const countRes = await pool.query(
+      "SELECT COUNT(*) FROM applications WHERE student_id = $1 AND applied_at > date_trunc('month', now())",
+      [userId]
+    );
+    user.appsThisMonth = parseInt(countRes.rows[0].count);
+
     const pRes = await pool.query(
-      'SELECT portfolio_id as id, title, description, url as link FROM portfolios WHERE student_id = $1',
+      'SELECT portfolio_id as id, title, description, url as link, image_url as "imageUrl", role, technologies, achievements, gallery_urls as "galleryUrls" FROM portfolios WHERE student_id = $1',
       [userId]
     );
     user.portfolio = pRes.rows;
@@ -58,9 +73,12 @@ async function buildUserObject(userId) {
 // POST /api/auth/register
 router.post('/register', async (req, res) => {
   try {
-    const { name, email, password, role } = req.body;
+    const { name, email, password, role, institution } = req.body;
     if (!name || !email || !password || !role) {
       return res.status(400).json({ error: 'Заполните все поля.' });
+    }
+    if (role === 'student' && !institution) {
+      return res.status(400).json({ error: 'Укажите учебное заведение.' });
     }
     const roleId = ROLE_ID[role];
     if (!roleId) return res.status(400).json({ error: 'Неверная роль.' });
@@ -81,7 +99,7 @@ router.post('/register', async (req, res) => {
 
     // Create role-specific record
     if (role === 'student') {
-      await pool.query('INSERT INTO students (student_id) VALUES ($1)', [userId]);
+      await pool.query('INSERT INTO students (student_id, institution) VALUES ($1, $2)', [userId, institution]);
     } else if (role === 'mentor') {
       await pool.query('INSERT INTO mentors (mentor_id) VALUES ($1)', [userId]);
     } else if (role === 'company') {
@@ -89,6 +107,9 @@ router.post('/register', async (req, res) => {
     } else if (role === 'admin') {
       await pool.query('INSERT INTO admins (admin_id) VALUES ($1)', [userId]);
     }
+
+    // NEW: Create wallet
+    await pool.query('INSERT INTO wallets (user_id, balance, frozen_balance) VALUES ($1, 0, 0)', [userId]);
 
     const user = await buildUserObject(userId);
     const token = jwt.sign({ userId, role }, process.env.JWT_SECRET, { expiresIn: '7d' });

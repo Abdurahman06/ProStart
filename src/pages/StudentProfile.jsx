@@ -21,7 +21,7 @@ export default function StudentProfile() {
     );
   }
 
-  const level = student.level || calculateStudentLevel(student.experience || 0);
+  const level = student.role === 'student' ? calculateStudentLevel(student.experience || 0) : null;
   const portfolio = Array.isArray(student.portfolio) ? student.portfolio : [];
   const colorIdx = student.id % avatarColors.length;
 
@@ -54,6 +54,15 @@ export default function StudentProfile() {
               <span className="badge bg-violet-50 text-violet-700 border border-violet-100">{level}</span>
             </div>
             <p className="text-sm text-slate-500">{student.email}</p>
+            {student.institution && (
+              <div className="flex items-center gap-2 mt-2 justify-center sm:justify-start text-slate-600">
+                <svg className="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 14l9-5-9-5-9 5 9 5z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 14l6.16-3.422a12.083 12.083 0 01.665 6.479A11.952 11.952 0 0012 20.055a11.952 11.952 0 00-6.824-2.998 12.078 12.078 0 01.665-6.479L12 14z" />
+                </svg>
+                <span className="text-sm font-medium">{student.institution}</span>
+              </div>
+            )}
             {typeof student.experience === 'number' && (
               <div className="flex items-center gap-2 mt-2 justify-center sm:justify-start">
                 <svg className="w-4 h-4 text-amber-500" fill="currentColor" viewBox="0 0 20 20">
@@ -71,29 +80,91 @@ export default function StudentProfile() {
         </div>
       </div>
 
-      {/* Portfolio */}
-      <div className="card p-6">
-        <div className="flex items-center justify-between mb-5">
-          <h2 className="text-xl font-bold text-slate-800">Портфолио</h2>
-          <span className="badge bg-slate-100 text-slate-500">{portfolio.length} проектов</span>
+      {/* Portfolio Showcase */}
+      <div className="mt-12">
+        <div className="flex items-center justify-between mb-8">
+           <div>
+              <h2 className="text-3xl font-black text-slate-900 tracking-tight flex items-center gap-3">
+                <span className="w-3 h-3 rounded-full bg-indigo-500" /> 
+                Портфолио
+              </h2>
+           </div>
+           <span className="bg-slate-100 text-slate-500 font-bold px-4 py-2 rounded-xl text-xs uppercase tracking-widest">{portfolio.length} проектов</span>
         </div>
 
         {portfolio.length === 0 ? (
-          <div className="text-center py-10 text-slate-400">
-            <div className="text-4xl mb-3">📁</div>
-            <p className="text-sm">Портфолио пока пусто</p>
+          <div className="text-center py-20 bg-slate-50 rounded-[3rem] border border-dashed border-slate-200">
+            <div className="w-20 h-20 bg-slate-100 text-slate-300 rounded-full flex items-center justify-center mx-auto mb-6">
+              <svg className="w-10 h-10" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+            </div>
+            <p className="text-xl font-black text-slate-800 mb-2">Старт карьеры начался</p>
+            <p className="text-slate-500 max-w-md mx-auto">Студент еще заполняет свое профессиональное портфолио.</p>
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-8">
             {portfolio.map((item, i) => (
-              <div key={i} className="p-4 border-l-4 border-indigo-400 bg-indigo-50/50 rounded-r-xl">
-                <h3 className="font-semibold text-slate-800 mb-1">{item.title || `Проект ${i + 1}`}</h3>
-                {item.description && <p className="text-sm text-slate-500 mb-2">{item.description}</p>}
-                {item.link && (
-                  <a href={item.link} target="_blank" rel="noreferrer" className="text-indigo-600 text-sm font-medium hover:underline">
-                    Посмотреть →
-                  </a>
-                )}
+              <div key={i} className="group bg-white rounded-[2.5rem] border border-slate-100 p-8 flex flex-col md:flex-row gap-8 hover:shadow-2xl hover:shadow-indigo-500/10 transition-all duration-300 relative overflow-hidden">
+                {/* Image / Cover Area */}
+                <div className="w-full md:w-[350px] shrink-0 h-[250px] bg-slate-100 rounded-[2rem] overflow-hidden relative">
+                   {item.imageUrl ? (
+                     <img src={item.imageUrl} alt={item.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700" />
+                   ) : (
+                     <div className="w-full h-full bg-gradient-to-br from-indigo-500 to-violet-500 flex items-center justify-center">
+                        <span className="text-white font-black text-3xl opacity-50">{item.title?.charAt(0) || 'P'}</span>
+                     </div>
+                   )}
+                   {/* Roles Badge Overlay */}
+                   {item.role && (
+                     <div className="absolute top-4 left-4 bg-white/90 backdrop-blur-sm px-4 py-2 rounded-xl border border-white/20">
+                        <span className="text-[10px] font-black uppercase tracking-widest text-indigo-600">{item.role}</span>
+                     </div>
+                   )}
+                </div>
+
+                {/* Content Area */}
+                <div className="flex-1 flex flex-col justify-between">
+                   <div>
+                      <h3 className="text-3xl font-black text-slate-900 group-hover:text-indigo-600 transition-colors mb-4">{item.title || `Проект ${i + 1}`}</h3>
+                      
+                      {item.description && <p className="text-slate-600 mb-6 leading-relaxed whitespace-pre-wrap">{item.description}</p>}
+                      
+                      {item.achievements && (
+                        <div className="mb-6 p-5 bg-amber-50/50 rounded-2xl border border-amber-100/50">
+                           <span className="text-[10px] font-black uppercase text-amber-500 tracking-widest block mb-2">🏆 Основные достижения</span>
+                           <p className="text-sm text-slate-700 italic">{item.achievements}</p>
+                        </div>
+                      )}
+
+                      {/* Tech Stack */}
+                      {item.technologies && Array.isArray(item.technologies) && item.technologies.length > 0 && (
+                         <div className="flex flex-wrap gap-2 mb-6">
+                           {item.technologies.map((t, idx) => (
+                              <span key={idx} className="px-3 py-1 bg-slate-50 border border-slate-100 rounded-lg text-[10px] font-black uppercase text-slate-500 tracking-wider">
+                                {t}
+                              </span>
+                           ))}
+                         </div>
+                      )}
+                   </div>
+
+                   {/* Gallery Thumbnails (if any) and Link */}
+                   <div className="flex items-center justify-between mt-auto">
+                      <div className="flex items-center gap-2">
+                        {item.galleryUrls && Array.isArray(item.galleryUrls) && item.galleryUrls.map((gImg, idx) => (
+                           <div key={idx} className="w-12 h-12 rounded-xl bg-slate-100 overflow-hidden border-2 border-white shadow-sm hover:scale-150 transform transition-transform origin-bottom cursor-pointer relative z-10 hover:z-20">
+                              <img src={gImg} alt="Gallery item" className="w-full h-full object-cover" />
+                           </div>
+                        ))}
+                      </div>
+                      
+                      {item.link && (
+                         <a href={item.link} target="_blank" rel="noreferrer" className="flex items-center gap-2 bg-slate-900 text-white px-5 py-2.5 rounded-xl text-xs font-bold hover:bg-indigo-600 transition-colors">
+                           Смотреть проект
+                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
+                         </a>
+                      )}
+                   </div>
+                </div>
               </div>
             ))}
           </div>

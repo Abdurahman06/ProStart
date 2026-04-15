@@ -3,14 +3,15 @@ const pool = require('../db/pool');
 const { auth } = require('../middleware/auth');
 const { buildUserObject } = require('./auth');
 const upload = require('../middleware/upload');
+const uploadPortfolio = require('../middleware/uploadPortfolio');
 
 // GET /api/users?role=mentor
 router.get('/', async (req, res) => {
   try {
     const { role } = req.query;
     let query = `
-      SELECT u.user_id, u.name, u.email, u.role_id, u.avatar_url, r.name as role_name,
-             s.experience, s.level,
+      SELECT u.user_id, u.name, u.email, u.role_id, u.avatar_url, u.last_seen, r.name as role_name,
+             s.experience, s.level, s.institution,
              m.expertise,
              c.description as company_description, c.website, c.location
       FROM users u
@@ -33,10 +34,11 @@ router.get('/', async (req, res) => {
 
     const users = rows.map(row => {
       const r = ROLE_MAP[row.role_id];
-      const user = { id: row.user_id, name: row.name, email: row.email, role: r, avatarUrl: row.avatar_url || '' };
+      const user = { id: row.user_id, name: row.name, email: row.email, role: r, avatarUrl: row.avatar_url || '', lastSeen: row.last_seen || null };
       if (r === 'student') {
         user.experience = row.experience || 0;
         user.level = row.level || 'Начинающий 1';
+        user.institution = row.institution || '';
       }
       if (r === 'mentor') {
         user.expertise = row.expertise || '';
@@ -71,7 +73,7 @@ router.get('/:id', async (req, res) => {
 // PATCH /api/users/me
 router.patch('/me', auth, upload.single('avatar'), async (req, res) => {
   try {
-    const { name, email, expertise, description, website, location } = req.body;
+    const { name, email, expertise, institution, description, website, location } = req.body;
     const userId = req.user.userId;
 
     // Check email uniqueness
@@ -110,6 +112,11 @@ router.patch('/me', auth, upload.single('avatar'), async (req, res) => {
       await pool.query('UPDATE mentors SET expertise = $1 WHERE mentor_id = $2', [expertise, userId]);
     }
 
+    // Update student institution
+    if (req.user.role === 'student' && institution !== undefined) {
+      await pool.query('UPDATE students SET institution = $1 WHERE student_id = $2', [institution, userId]);
+    }
+
     // Update company fields
     if (req.user.role === 'company') {
       const cFields = [];
@@ -130,6 +137,128 @@ router.patch('/me', auth, upload.single('avatar'), async (req, res) => {
     res.json(user);
   } catch (err) {
     console.error('Update profile error:', err);
+    res.status(500).json({ error: 'Ошибка сервера.' });
+  }
+});
+
+// ─── Portfolio CRUD ───────────────────────────────────────────
+
+// POST /api/users/me/portfolio — add portfolio item
+router.post('/me/portfolio', auth, uploadPortfolio.fields([{ name: 'cover', maxCount: 1 }, { name: 'gallery', maxCount: 5 }]), async (req, res) => {
+  try {
+    if (req.user.role !== 'student') {
+      return res.status(403).json({ error: 'Только студенты могут добавлять проекты в портфолио.' });
+    }
+    const { title, description, url, role, technologies, achievements } = req.body;
+    if (!title) return res.status(400).json({ error: 'Укажите название проекта.' });
+
+    let coverUrl = '';
+    let galleryUrls = [];
+
+    if (req.files) {
+      if (req.files.cover && req.files.cover.length > 0) {
+        coverUrl = `/uploads/portfolios/${req.files.cover[0].filename}`;
+      }
+      if (req.files.gallery && req.files.gallery.length > 0) {
+        galleryUrls = req.files.gallery.map(f => `/uploads/portfolios/${f.filename}`);
+      }
+    }
+
+    let parsedTechs = [];
+    try {
+      parsedTechs = technologies ? JSON.parse(technologies) : [];
+    } catch(e) {}
+
+    const { rows } = await pool.query(
+      `INSERT INTO portfolios (student_id, title, description, url, image_url, role, technologies, achievements, gallery_urls)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       RETURNING portfolio_id as id, title, description, url as link, image_url as "imageUrl", role, technologies, achievements, gallery_urls as "galleryUrls", created_at as "createdAt"`,
+      [req.user.userId, title, description || '', url || '', coverUrl, role || '', JSON.stringify(parsedTechs), achievements || '', JSON.stringify(galleryUrls)]
+    );
+    res.status(201).json(rows[0]);
+  } catch (err) {
+    console.error('Add portfolio error:', err);
+    res.status(500).json({ error: 'Ошибка сервера.' });
+  }
+});
+
+// PATCH /api/users/me/portfolio/:id — update portfolio item
+router.patch('/me/portfolio/:id', auth, uploadPortfolio.fields([{ name: 'cover', maxCount: 1 }, { name: 'gallery', maxCount: 5 }]), async (req, res) => {
+  try {
+    if (req.user.role !== 'student') {
+      return res.status(403).json({ error: 'Только студенты могут редактировать портфолио.' });
+    }
+    const portfolioId = parseInt(req.params.id);
+    const check = await pool.query(
+      'SELECT 1 FROM portfolios WHERE portfolio_id = $1 AND student_id = $2',
+      [portfolioId, req.user.userId]
+    );
+    if (!check.rows.length) return res.status(404).json({ error: 'Проект не найден.' });
+
+    const { title, description, url, role, technologies, achievements } = req.body;
+    const fields = [];
+    const values = [];
+    let idx = 1;
+
+    if (title !== undefined) { fields.push(`title = $${idx++}`); values.push(title); }
+    if (description !== undefined) { fields.push(`description = $${idx++}`); values.push(description); }
+    if (url !== undefined) { fields.push(`url = $${idx++}`); values.push(url); }
+    if (role !== undefined) { fields.push(`role = $${idx++}`); values.push(role); }
+    if (achievements !== undefined) { fields.push(`achievements = $${idx++}`); values.push(achievements); }
+    
+    if (technologies !== undefined) {
+      let parsedTechs = [];
+      try { parsedTechs = JSON.parse(technologies); } catch(e) {}
+      fields.push(`technologies = $${idx++}`); 
+      values.push(JSON.stringify(parsedTechs));
+    }
+
+    if (req.files) {
+      if (req.files.cover && req.files.cover.length > 0) {
+        fields.push(`image_url = $${idx++}`);
+        values.push(`/uploads/portfolios/${req.files.cover[0].filename}`);
+      }
+      if (req.files.gallery && req.files.gallery.length > 0) {
+        const galleryUrls = req.files.gallery.map(f => `/uploads/portfolios/${f.filename}`);
+        fields.push(`gallery_urls = $${idx++}`);
+        values.push(JSON.stringify(galleryUrls));
+      }
+    }
+
+    if (!fields.length) return res.status(400).json({ error: 'Нечего обновлять.' });
+
+    values.push(portfolioId);
+    await pool.query(`UPDATE portfolios SET ${fields.join(', ')} WHERE portfolio_id = $${idx}`, values);
+
+    const { rows } = await pool.query(
+      `SELECT portfolio_id as id, title, description, url as link, image_url as "imageUrl", role, technologies, achievements, gallery_urls as "galleryUrls", created_at as "createdAt"
+       FROM portfolios WHERE portfolio_id = $1`,
+      [portfolioId]
+    );
+    res.json(rows[0]);
+  } catch (err) {
+    console.error('Update portfolio error:', err);
+    res.status(500).json({ error: 'Ошибка сервера.' });
+  }
+});
+
+// DELETE /api/users/me/portfolio/:id — remove portfolio item
+router.delete('/me/portfolio/:id', auth, async (req, res) => {
+  try {
+    if (req.user.role !== 'student') {
+      return res.status(403).json({ error: 'Только студенты могут удалять проекты из портфолио.' });
+    }
+    const portfolioId = parseInt(req.params.id);
+    const check = await pool.query(
+      'SELECT 1 FROM portfolios WHERE portfolio_id = $1 AND student_id = $2',
+      [portfolioId, req.user.userId]
+    );
+    if (!check.rows.length) return res.status(404).json({ error: 'Проект не найден.' });
+
+    await pool.query('DELETE FROM portfolios WHERE portfolio_id = $1', [portfolioId]);
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Delete portfolio error:', err);
     res.status(500).json({ error: 'Ошибка сервера.' });
   }
 });

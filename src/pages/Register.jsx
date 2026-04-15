@@ -44,7 +44,7 @@ const roles = [
 export default function Register() {
   const { register, currentUser } = useApp();
   const navigate = useNavigate();
-  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'student' });
+  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'student', institution: '' });
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -62,9 +62,13 @@ export default function Register() {
       setError('Заполните все поля.');
       return;
     }
+    if (form.role === 'student' && !form.institution.trim()) {
+      setError('Укажите учебное заведение.');
+      return;
+    }
     setLoading(true);
     try {
-      const result = await register(form.name.trim(), form.email.trim(), form.password, form.role);
+      const result = await register(form.name.trim(), form.email.trim(), form.password, form.role, form.role === 'student' ? form.institution.trim() : undefined);
       if (result.success) {
         navigate(result.user.role === 'company' ? '/profile' : '/catalog', { replace: true });
       } else {
@@ -121,6 +125,20 @@ export default function Register() {
                 required
               />
             </div>
+
+            {form.role === 'student' && (
+              <div className="form-group animate-in fade-in slide-in-from-top-2 duration-300">
+                <label className="form-label">Учебное заведение</label>
+                <input
+                  type="text"
+                  className="input-field"
+                  placeholder="МГУ, ПГТУ и т.д."
+                  value={form.institution}
+                  onChange={set('institution')}
+                  required
+                />
+              </div>
+            )}
 
             <div className="form-group">
               <label className="form-label">Пароль</label>

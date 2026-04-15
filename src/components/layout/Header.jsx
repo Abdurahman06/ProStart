@@ -4,7 +4,7 @@ import { useApp } from '../../context/AppContext';
 import { getRoleName } from '../../lib/db';
 
 export default function Header() {
-  const { currentUser, logout } = useApp();
+  const { currentUser, logout, openSupport } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -12,6 +12,12 @@ export default function Header() {
   const handleLogout = () => {
     logout();
     navigate('/login');
+  };
+
+  const handleSupport = async () => {
+    const chat = await openSupport();
+    if (chat) navigate('/messenger', { state: { chatId: chat.id } });
+    setMenuOpen(false);
   };
 
   const isActive = (path) => location.pathname === path;
@@ -49,18 +55,41 @@ export default function Header() {
 
           {/* Desktop Nav */}
           <nav className="hidden md:flex items-center gap-8">
-            {currentUser?.role !== 'company' && (
+            {currentUser ? (
+              currentUser.role !== 'admin' && (
+                <Link to="/dashboard" className={linkClass('/dashboard')}>
+                  Дашборд
+                  {isActive('/dashboard') && <span className="absolute bottom-0 left-0 w-full h-0.5 bg-indigo-600 rounded-t-full"></span>}
+                </Link>
+              )
+            ) : (
+              <Link to="/" className={linkClass('/')}>
+                Главная
+                {isActive('/') && <span className="absolute bottom-0 left-0 w-full h-0.5 bg-indigo-600 rounded-t-full"></span>}
+              </Link>
+            )}
+
+            {currentUser?.role !== 'company' && currentUser?.role !== 'admin' && (
               <Link to="/catalog" className={linkClass('/catalog')}>
                 Биржа задач
                 {isActive('/catalog') && <span className="absolute bottom-0 left-0 w-full h-0.5 bg-indigo-600 rounded-t-full"></span>}
               </Link>
             )}
-            {currentUser?.role !== 'mentor' && (
+            
+            {currentUser?.role !== 'mentor' && currentUser?.role !== 'admin' && currentUser?.role !== 'company' && (
               <Link to="/mentors" className={linkClass('/mentors')}>
                 Менторы
                 {isActive('/mentors') && <span className="absolute bottom-0 left-0 w-full h-0.5 bg-indigo-600 rounded-t-full"></span>}
               </Link>
             )}
+
+            {currentUser && currentUser.role === 'admin' && (
+              <Link to="/admin" className={`${linkClass('/admin')} text-rose-500 hover:text-rose-600`}>
+                Админка
+                {isActive('/admin') && <span className="absolute bottom-0 left-0 w-full h-0.5 bg-rose-500 rounded-t-full"></span>}
+              </Link>
+            )}
+
             {currentUser && (
               <>
                 <Link to="/profile" className={linkClass('/profile')}>
@@ -80,16 +109,25 @@ export default function Header() {
             {currentUser ? (
               <div className="flex items-center gap-4 bg-white/50 px-2 py-1.5 rounded-2xl border border-slate-100 shadow-sm">
                 <div className="flex items-center gap-3 px-3">
-                  <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 flex items-center justify-center shadow-md">
+                  <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 flex items-center justify-center shadow-md overflow-hidden border border-white/20">
+                  {currentUser.avatarUrl ? (
+                    <img src={currentUser.avatarUrl} alt={currentUser.name} className="w-full h-full object-cover" />
+                  ) : (
                     <span className="text-white text-sm font-black">
-                      {currentUser.name.charAt(0).toUpperCase()}
+                      {(currentUser.name || '?').charAt(0).toUpperCase()}
                     </span>
-                  </div>
+                  )}
+                </div>
                   <div className="text-sm">
                     <span className="font-bold text-slate-800 max-w-[120px] truncate block leading-tight">{currentUser.name}</span>
                     <span className="text-indigo-500 text-xs font-semibold">{getRoleName(currentUser.role)}</span>
                   </div>
                 </div>
+                {currentUser?.role !== 'admin' && (
+                  <button onClick={handleSupport} className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-xl transition-colors shrink-0" title="Поддержка">
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 5.636l-3.536 3.536m0 5.656l3.536 3.536M9.172 9.172L5.636 5.636m3.536 9.192l-3.536 3.536M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-5 0a4 4 0 11-8 0 4 4 0 018 0z" /></svg>
+                  </button>
+                )}
                 <button onClick={handleLogout} className="p-2 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-xl transition-colors shrink-0 mr-1" title="Выйти">
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" /></svg>
                 </button>
@@ -122,13 +160,34 @@ export default function Header() {
             {currentUser?.role !== 'company' && (
               <Link to="/catalog" className="text-slate-800 font-bold py-3 text-lg border-b border-slate-100" onClick={() => setMenuOpen(false)}>Биржа задач</Link>
             )}
-            {currentUser?.role !== 'mentor' && (
+            {currentUser?.role !== 'mentor' && currentUser?.role !== 'admin' && currentUser?.role !== 'company' && (
               <Link to="/mentors" className="text-slate-800 font-bold py-3 text-lg border-b border-slate-100" onClick={() => setMenuOpen(false)}>Менторы</Link>
             )}
             {currentUser && (
               <>
+                <div className="flex items-center gap-4 py-4 border-b border-slate-100 mb-2">
+                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-500 to-fuchsia-500 flex items-center justify-center shadow-lg overflow-hidden border-2 border-white">
+                    {currentUser.avatarUrl ? (
+                      <img src={currentUser.avatarUrl} alt={currentUser.name} className="w-full h-full object-cover" />
+                    ) : (
+                      <span className="text-white text-xl font-black">{(currentUser.name || '?').charAt(0).toUpperCase()}</span>
+                    )}
+                  </div>
+                  <div>
+                    <p className="font-black text-slate-800 leading-tight">{currentUser.name}</p>
+                    <p className="text-indigo-500 text-xs font-bold">{getRoleName(currentUser.role)}</p>
+                  </div>
+                </div>
+                {currentUser.role === 'admin' ? (
+                  <Link to="/admin" className="text-rose-500 font-bold py-3 text-lg border-b border-slate-100" onClick={() => setMenuOpen(false)}>Админка</Link>
+                ) : (
+                  <Link to="/dashboard" className="text-slate-800 font-bold py-3 text-lg border-b border-slate-100" onClick={() => setMenuOpen(false)}>Рабочий стол</Link>
+                )}
                 <Link to="/profile" className="text-slate-800 font-bold py-3 text-lg border-b border-slate-100" onClick={() => setMenuOpen(false)}>Профиль</Link>
                 <Link to="/messenger" className="text-slate-800 font-bold py-3 text-lg border-b border-slate-100" onClick={() => setMenuOpen(false)}>Сообщения</Link>
+                {currentUser?.role !== 'admin' && (
+                  <button onClick={handleSupport} className="text-left text-indigo-600 font-bold py-3 text-lg border-b border-slate-100">Связаться с поддержкой</button>
+                )}
                 <button onClick={() => { setMenuOpen(false); handleLogout(); }} className="text-left text-rose-500 font-bold py-3 text-lg">Выйти</button>
               </>
             )}

@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { api, getToken, setToken, clearToken } from '../lib/api';
+import { io } from 'socket.io-client';
 
 const AppContext = createContext(null);
 
@@ -8,9 +9,31 @@ export function AppProvider({ children }) {
   const [users, setUsers] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [chats, setChats] = useState([]);
+  const [socket, setSocket] = useState(null);
+  const [onlineUsers, setOnlineUsers] = useState({});
+  const [typing, setTyping] = useState({});
   const [loading, setLoading] = useState(true);
 
   // Load initial data
+  const refreshTasks = useCallback(async () => {
+    try {
+      const allTasks = await api.getTasks();
+      setTasks(allTasks);
+    } catch (err) {
+      console.error('Refresh tasks error:', err);
+    }
+  }, []);
+
+  const refreshChats = useCallback(async () => {
+    try {
+      if (!getToken()) return;
+      const myChats = await api.getChats();
+      setChats(myChats);
+    } catch (err) {
+      console.error('Refresh chats error:', err);
+    }
+  }, []);
+
   useEffect(() => {
     async function init() {
       try {
@@ -40,6 +63,54 @@ export function AppProvider({ children }) {
     init();
   }, []);
 
+  // Real-time Socket Setup
+  useEffect(() => {
+    if (currentUser) {
+      const s = io(import.meta.env.VITE_API_URL || '/', {
+        transports: ['websocket']
+      });
+      
+      s.on('connect', () => {
+        s.emit('join', currentUser.id);
+      });
+      
+      s.on('presence', ({ userId, status, lastSeen }) => {
+        setOnlineUsers(prev => ({ ...prev, [userId]: { status, lastSeen } }));
+      });
+
+      s.on('typing', ({ chatId, userId, isTyping }) => {
+        setTyping(prev => {
+          const chatTyping = { ...(prev[chatId] || {}) };
+          if (isTyping) chatTyping[userId] = true;
+          else delete chatTyping[userId];
+          return { ...prev, [chatId]: chatTyping };
+        });
+      });
+
+      s.on('new_message', ({ chatId, message }) => {
+        setChats(prev => {
+           const existing = prev.find(c => c.id === chatId);
+           if (!existing) {
+             refreshChats();
+             return prev;
+           }
+           return prev.map(c => {
+             if (c.id === chatId) {
+                if (c.messages.some(m => m.id === message.id)) return c;
+                return { ...c, messages: [...c.messages, message] };
+             }
+             return c;
+           });
+        });
+      });
+
+      setSocket(s);
+      return () => s.disconnect();
+    } else {
+      setSocket(null);
+    }
+  }, [currentUser, refreshChats]);
+
   // ─── Auth ───────────────────────────────────────────────────
   const login = useCallback(async (email, password) => {
     try {
@@ -54,9 +125,9 @@ export function AppProvider({ children }) {
     }
   }, []);
 
-  const register = useCallback(async (name, email, password, role) => {
+  const register = useCallback(async (name, email, password, role, institution) => {
     try {
-      const { token, user } = await api.register(name, email, password, role);
+      const { token, user } = await api.register(name, email, password, role, institution);
       setToken(token);
       setCurrentUser(user);
       setUsers(prev => [...prev, user]);
@@ -72,6 +143,39 @@ export function AppProvider({ children }) {
     setChats([]);
   }, []);
 
+  const refreshWallet = useCallback(async () => {
+    try {
+      if (!getToken()) return;
+      const wallet = await api.getWallet();
+      setCurrentUser(prev => prev ? { ...prev, balance: wallet.balance, frozenBalance: wallet.frozenBalance } : null);
+    } catch (err) {
+      console.error('Refresh wallet error:', err);
+    }
+  }, []);
+
+  const deposit = useCallback(async (amount) => {
+    try {
+      const { balance } = await api.deposit(amount);
+      setCurrentUser(prev => prev ? { ...prev, balance } : null);
+      return { success: true, balance };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }, []);
+
+  const buyPremium = useCallback(async () => {
+    try {
+      const res = await api.buyPremium();
+      await refreshWallet();
+      // Also refresh user data to get premium status
+      const user = await api.getMe();
+      setCurrentUser(user);
+      return { success: true, message: res.message };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }, [refreshWallet]);
+
   const updateProfile = useCallback(async (updates, avatarFile) => {
     try {
       const updatedUser = await api.updateProfile(updates, avatarFile);
@@ -84,15 +188,6 @@ export function AppProvider({ children }) {
   }, []);
 
   // ─── Tasks ──────────────────────────────────────────────────
-  const refreshTasks = useCallback(async () => {
-    try {
-      const allTasks = await api.getTasks();
-      setTasks(allTasks);
-    } catch (err) {
-      console.error('Refresh tasks error:', err);
-    }
-  }, []);
-
   const applyToTask = useCallback(async (taskId, proposal = {}) => {
     try {
       await api.applyToTask(taskId, proposal);
@@ -103,9 +198,9 @@ export function AppProvider({ children }) {
     }
   }, [refreshTasks]);
 
-  const publishTask = useCallback(async (data) => {
+  const publishTask = useCallback(async (data, files) => {
     try {
-      const newTask = await api.createTask(data);
+      const newTask = await api.createTask(data, files);
       setTasks(prev => [newTask, ...prev]);
       return { success: true, task: newTask };
     } catch (err) {
@@ -113,9 +208,9 @@ export function AppProvider({ children }) {
     }
   }, []);
 
-  const updateTask = useCallback(async (taskId, data) => {
+  const updateTask = useCallback(async (taskId, data, files) => {
     try {
-      const updated = await api.updateTask(taskId, data);
+      const updated = await api.updateTask(taskId, data, files);
       setTasks(prev => prev.map(t => t.id === taskId ? updated : t));
       return { success: true, task: updated };
     } catch (err) {
@@ -133,40 +228,32 @@ export function AppProvider({ children }) {
     }
   }, []);
 
-  const assignTask = useCallback(async (taskId, studentId) => {
+  const assignTask = useCallback(async (taskId, studentId, mentorId, mentorSharePct) => {
     try {
-      const updated = await api.assignTask(taskId, studentId);
+      const updated = await api.assignTask(taskId, { studentId, mentorId, mentorSharePct });
       setTasks(prev => prev.map(t => t.id === taskId ? updated : t));
+      await refreshWallet();
       return { success: true, task: updated };
     } catch (err) {
       return { success: false, error: err.message };
     }
-  }, []);
+  }, [refreshWallet]);
 
   const completeTask = useCallback(async (taskId) => {
     try {
       const { task: updated, xpAwarded } = await api.completeTask(taskId);
       setTasks(prev => prev.map(t => t.id === taskId ? updated : t));
+      await refreshWallet();
       return { success: true, task: updated, xpAwarded };
     } catch (err) {
       return { success: false, error: err.message };
     }
-  }, []);
+  }, [refreshWallet]);
 
   // ─── Chats ──────────────────────────────────────────────────
-  const refreshChats = useCallback(async () => {
+  const findOrCreateChatByTask = useCallback(async (taskId, targetUserId) => {
     try {
-      if (!getToken()) return;
-      const myChats = await api.getChats();
-      setChats(myChats);
-    } catch (err) {
-      console.error('Refresh chats error:', err);
-    }
-  }, []);
-
-  const findOrCreateChatByTask = useCallback(async (taskId) => {
-    try {
-      const chat = await api.findOrCreateTaskChat(taskId);
+      const chat = await api.findOrCreateTaskChat(taskId, Number(targetUserId) || undefined);
       setChats(prev => {
         const exists = prev.find(c => c.id === chat.id);
         return exists ? prev : [...prev, chat];
@@ -192,24 +279,58 @@ export function AppProvider({ children }) {
     }
   }, []);
 
-  const sendMessage = useCallback(async (chatId, text) => {
+  const openSupport = useCallback(async () => {
     try {
-      const msg = await api.sendMessage(chatId, text);
+      const chat = await api.openSupport();
+      setChats(prev => {
+        const exists = prev.find(c => c.id === chat.id);
+        return exists ? prev : [...prev, chat];
+      });
+      return chat;
+    } catch (err) {
+      console.error('Support chat error:', err);
+      return null;
+    }
+  }, []);
+
+  const sendMessage = useCallback(async (chatId, text, file) => {
+    try {
+      const msg = await api.sendMessage(chatId, text, file);
+      // Socket handles UI update on 'new_message'
+      return { success: true, message: msg };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  }, []);
+
+  const setChatTyping = useCallback((chatId, isTyping) => {
+    if (socket && currentUser) {
+      socket.emit('typing', { chatId, userId: currentUser.id, isTyping });
+    }
+  }, [socket, currentUser]);
+
+  const markChatAsRead = useCallback(async (chatId) => {
+    try {
+      await api.markAsRead(chatId);
       setChats(prev => prev.map(c => {
-        if (c.id !== chatId) return c;
-        return { ...c, messages: [...c.messages, msg] };
+        if (c.id === chatId) {
+          return { ...c, messages: c.messages.map(m => ({ ...m, isRead: true })) };
+        }
+        return c;
       }));
     } catch (err) {
-      console.error('Send message error:', err);
+      console.error('Mark as read error:', err);
     }
   }, []);
 
   return (
     <AppContext.Provider value={{
       currentUser, users, tasks, chats, loading,
+      onlineUsers, typing, socket,
       login, register, logout, updateProfile,
       applyToTask, publishTask, updateTask, deleteTask, assignTask, completeTask, refreshTasks,
-      findOrCreateChatByTask, findOrCreateDirectChat, sendMessage, refreshChats,
+      findOrCreateChatByTask, findOrCreateDirectChat, openSupport, sendMessage, refreshChats, setChatTyping, markChatAsRead,
+      refreshWallet, deposit, buyPremium
     }}>
       {children}
     </AppContext.Provider>

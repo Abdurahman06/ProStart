@@ -40,7 +40,7 @@ async function request(path, options = {}) {
 // Auth
 export const api = {
   login: (email, password) => request('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
-  register: (name, email, password, role) => request('/auth/register', { method: 'POST', body: JSON.stringify({ name, email, password, role }) }),
+  register: (name, email, password, role, institution) => request('/auth/register', { method: 'POST', body: JSON.stringify({ name, email, password, role, institution }) }),
   getMe: () => request('/auth/me'),
 
   // Users
@@ -70,17 +70,123 @@ export const api = {
   getTask: (id) => request(`/tasks/${id}`),
   getCategories: () => request('/tasks/categories'),
   getDifficulties: () => request('/tasks/difficulties'),
-  suggestDifficulty: (title, description) => request('/tasks/suggest-difficulty', { method: 'POST', body: JSON.stringify({ title, description }) }),
-  createTask: (data) => request('/tasks', { method: 'POST', body: JSON.stringify(data) }),
-  updateTask: (taskId, data) => request(`/tasks/${taskId}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  suggestDifficulty: (title, description, budget, deadline) => request('/tasks/suggest-difficulty', { method: 'POST', body: JSON.stringify({ title, description, budget, deadline }) }),
+  createTask: (data, files) => {
+    if (files && files.length > 0) {
+      const formData = new FormData();
+      Object.entries(data).forEach(([k, v]) => { if (v !== undefined && v !== null) formData.append(k, v); });
+      files.forEach(f => formData.append('files', f));
+      const token = getToken();
+      const headers = { 'Authorization': `Bearer ${token}` };
+      return fetch('/api/tasks', { method: 'POST', headers, body: formData })
+        .then(async res => {
+          if (res.status === 401) { clearToken(); window.location.href = '/login'; throw new Error('Unauthorized'); }
+          const resData = await res.json();
+          if (!res.ok) throw new Error(resData.error || 'Ошибка сервера.');
+          return resData;
+        });
+    }
+    return request('/tasks', { method: 'POST', body: JSON.stringify(data) });
+  },
+  updateTask: (taskId, data, files) => {
+    if (files && files.length > 0) {
+      const formData = new FormData();
+      Object.entries(data).forEach(([k, v]) => { if (v !== undefined && v !== null) formData.append(k, v); });
+      files.forEach(f => formData.append('files', f));
+      const token = getToken();
+      const headers = { 'Authorization': `Bearer ${token}` };
+      return fetch(`/api/tasks/${taskId}`, { method: 'PATCH', headers, body: formData })
+        .then(async res => {
+          if (res.status === 401) { clearToken(); window.location.href = '/login'; throw new Error('Unauthorized'); }
+          const resData = await res.json();
+          if (!res.ok) throw new Error(resData.error || 'Ошибка сервера.');
+          return resData;
+        });
+    }
+    return request(`/tasks/${taskId}`, { method: 'PATCH', body: JSON.stringify(data) });
+  },
   deleteTask: (taskId) => request(`/tasks/${taskId}`, { method: 'DELETE' }),
   applyToTask: (taskId, proposal) => request(`/tasks/${taskId}/apply`, { method: 'POST', body: JSON.stringify(proposal) }),
-  assignTask: (taskId, studentId) => request(`/tasks/${taskId}/assign`, { method: 'PATCH', body: JSON.stringify({ studentId }) }),
+  assignTask: (taskId, data) => request(`/tasks/${taskId}/assign`, { method: 'PATCH', body: JSON.stringify(data) }),
   completeTask: (taskId) => request(`/tasks/${taskId}/complete`, { method: 'PATCH' }),
 
   // Chats
   getChats: () => request('/chats'),
-  findOrCreateTaskChat: (taskId) => request(`/chats/task/${taskId}`, { method: 'POST' }),
+  findOrCreateTaskChat: (taskId, targetUserId) => request(`/chats/task/${taskId}`, { method: 'POST', body: JSON.stringify({ targetUserId }) }),
   findOrCreateDirectChat: (userId) => request(`/chats/direct/${userId}`, { method: 'POST' }),
-  sendMessage: (chatId, text) => request(`/chats/${chatId}/messages`, { method: 'POST', body: JSON.stringify({ text }) }),
+  openSupport: () => request('/chats/support', { method: 'POST' }),
+  sendMessage: (chatId, text, file) => {
+    if (file) {
+      const formData = new FormData();
+      if (text) formData.append('text', text);
+      formData.append('file', file);
+      const token = getToken();
+      const headers = { 'Authorization': `Bearer ${token}` };
+      return fetch(`/api/chats/${chatId}/messages`, { method: 'POST', headers, body: formData })
+        .then(async res => {
+          if (res.status === 401) { clearToken(); window.location.href = '/login'; throw new Error('Unauthorized'); }
+          const resData = await res.json();
+          if (!res.ok) throw new Error(resData.error || 'Ошибка сервера.');
+          return resData;
+        });
+    }
+    return request(`/chats/${chatId}/messages`, { method: 'POST', body: JSON.stringify({ text }) });
+  },
+  markAsRead: (chatId) => request(`/chats/${chatId}/read`, { method: 'POST' }),
+
+  // Portfolio
+  addPortfolio: (data, coverFile, galleryFiles) => {
+    const formData = new FormData();
+    Object.entries(data).forEach(([k, v]) => { if (v !== undefined) formData.append(k, v); });
+    if (coverFile) formData.append('cover', coverFile);
+    if (galleryFiles?.length) {
+      Array.from(galleryFiles).forEach(f => formData.append('gallery', f));
+    }
+    const token = getToken();
+    const headers = { 'Authorization': `Bearer ${token}` };
+    return fetch('/api/users/me/portfolio', { method: 'POST', headers, body: formData })
+      .then(async res => {
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.error || 'Ошибка');
+        }
+        return res.json();
+      });
+  },
+  updatePortfolio: (id, data, coverFile, galleryFiles) => {
+    const formData = new FormData();
+    Object.entries(data).forEach(([k, v]) => { if (v !== undefined) formData.append(k, v); });
+    if (coverFile) formData.append('cover', coverFile);
+    if (galleryFiles?.length) {
+      Array.from(galleryFiles).forEach(f => formData.append('gallery', f));
+    }
+    const token = getToken();
+    const headers = { 'Authorization': `Bearer ${token}` };
+    return fetch(`/api/users/me/portfolio/${id}`, { method: 'PATCH', headers, body: formData })
+      .then(async res => {
+        if (!res.ok) {
+          const err = await res.json();
+          throw new Error(err.error || 'Ошибка');
+        }
+        return res.json();
+      });
+  },
+  deletePortfolio: (id) => request(`/users/me/portfolio/${id}`, { method: 'DELETE' }),
+
+  // Reviews
+  getReviews: (userId) => request(`/reviews/user/${userId}`),
+  getReviewStats: (userId) => request(`/reviews/stats/${userId}`),
+  createReview: (data) => request('/reviews', { method: 'POST', body: JSON.stringify(data) }),
+  
+  // Payments
+  getWallet: () => request('/payments/me'),
+  deposit: (amount) => request('/payments/deposit', { method: 'POST', body: JSON.stringify({ amount }) }),
+  buyPremium: () => request('/payments/buy-premium', { method: 'POST' }),
+
+  // Admin
+  getAdminStats: () => request('/admin/stats'),
+  getAdminUsers: (role) => request(`/admin/users${role ? `?role=${role}` : ''}`),
+  deleteAdminUser: (id) => request(`/admin/users/${id}`, { method: 'DELETE' }),
+  getAdminTasks: () => request('/admin/tasks'),
+  deleteAdminTask: (id) => request(`/admin/tasks/${id}`, { method: 'DELETE' }),
 };

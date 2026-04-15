@@ -8,7 +8,7 @@ router.use(auth, adminOnly);
 // ─── GET /api/admin/stats ─────────────────────────────────────────────────────
 router.get('/stats', async (req, res) => {
   try {
-    const [usersRes, tasksRes, appsRes] = await Promise.all([
+    const [usersRes, tasksRes, appsRes, revenueRes, recentTransRes] = await Promise.all([
       pool.query(`
         SELECT r.name as role, COUNT(*) as count
         FROM users u JOIN roles r ON r.role_id = u.role_id
@@ -18,6 +18,18 @@ router.get('/stats', async (req, res) => {
         SELECT status, COUNT(*) as count FROM tasks GROUP BY status
       `),
       pool.query('SELECT COUNT(*) as count FROM applications'),
+      pool.query(`
+        SELECT SUM(ABS(amount)) as total 
+        FROM transactions 
+        WHERE type = 'commission'
+      `),
+      pool.query(`
+        SELECT t.*, u.name as user_name 
+        FROM transactions t 
+        JOIN users u ON u.user_id = t.user_id 
+        ORDER BY t.created_at DESC 
+        LIMIT 10
+      `),
     ]);
 
     const usersByRole = {};
@@ -30,6 +42,15 @@ router.get('/stats', async (req, res) => {
       users: usersByRole,
       tasks: tasksByStatus,
       applications: parseInt(appsRes.rows[0].count),
+      totalRevenue: parseFloat(revenueRes.rows[0]?.total || 0),
+      recentTransactions: recentTransRes.rows.map(t => ({
+        id: t.transaction_id,
+        userName: t.user_name,
+        amount: parseFloat(t.amount),
+        type: t.type,
+        description: t.description,
+        createdAt: t.created_at
+      }))
     });
   } catch (err) {
     console.error('Admin stats error:', err);

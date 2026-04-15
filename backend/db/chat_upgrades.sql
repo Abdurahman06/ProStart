@@ -1,0 +1,6 @@
+
+-- Migration: Chat upgrades
+ALTER TABLE users ADD COLUMN last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+ALTER TABLE messages ADD COLUMN is_read BOOLEAN DEFAULT FALSE;
+ALTER TABLE messages ADD COLUMN file_url TEXT;
+ALTER TABLE messages ADD COLUMN file_name TEXT;
