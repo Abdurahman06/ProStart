@@ -12,3 +12,4 @@ backend/uploads/
 .DS_Store
 Thumbs.db
 .vscode/
+backend/backend.log

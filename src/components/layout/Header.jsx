@@ -19,10 +19,9 @@ export default function Header() {
     navigate('/login');
   };
 
-  const handleSupport = async () => {
-    const chat = await openSupport();
-    if (chat) navigate('/messenger', { state: { chatId: chat.id } });
+  const handleSupport = () => {
     setMenuOpen(false);
+    navigate(currentUser?.role === 'admin' ? '/admin/support' : '/support');
   };
 
   useEffect(() => {
@@ -135,6 +134,18 @@ export default function Header() {
             {currentUser ? (
               <div className="flex items-center gap-4 bg-white/50 px-2 py-1.5 rounded-2xl border border-slate-100 shadow-sm relative">
                 
+                {/* Support button */}
+                <button
+                  type="button"
+                  onClick={handleSupport}
+                  title={currentUser.role === 'admin' ? 'Очередь обращений' : 'Поддержка'}
+                  className="p-2 rounded-xl text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-all"
+                >
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18.364 5.636l-3.536 3.536m0 5.656l3.536 3.536M9.172 9.172L5.636 5.636m3.536 9.192l-3.536 3.536M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-5 0a4 4 0 11-8 0 4 4 0 018 0z" />
+                  </svg>
+                </button>
+
                 {/* Notifications Bell */}
                 <div className="relative" ref={notifRef}>
                   <button 
@@ -294,6 +305,7 @@ export default function Header() {
           </div>
         )}
       </div>
+
     </header>
   );
 }

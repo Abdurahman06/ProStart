@@ -1,7 +1,16 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
+import { useNotify } from '../context/NotificationContext';
+import { api } from '../lib/api';
 import Modal from '../components/ui/Modal';
+
+const SUPPORT_STATUS = {
+  open:           { label: 'Открыт',           pill: 'bg-sky-50 text-sky-700 border-sky-200',          dot: 'bg-sky-500' },
+  in_progress:    { label: 'В работе',         pill: 'bg-indigo-50 text-indigo-700 border-indigo-200', dot: 'bg-indigo-500' },
+  awaiting_user:  { label: 'Ждёт ответа от вас', pill: 'bg-amber-50 text-amber-800 border-amber-200',  dot: 'bg-amber-500' },
+  closed:         { label: 'Закрыт',           pill: 'bg-slate-100 text-slate-500 border-slate-200',   dot: 'bg-slate-400' },
+};
 
 const avatarColors = ['from-indigo-400 to-violet-500', 'from-pink-400 to-rose-500', 'from-teal-400 to-cyan-500', 'from-amber-400 to-orange-500'];
 
@@ -86,17 +95,80 @@ export default function Messenger() {
   const [sendingOffer, setSendingOffer] = useState(false);
   
   const location = useLocation();
+  const navigate = useNavigate();
+  const notify = useNotify();
+  const [searchParams] = useSearchParams();
+  const investigateTicketId = searchParams.get('investigate');
+
+  // Investigation mode (admin) — extra chats fetched with ?investigate=N.
+  const [investigationChats, setInvestigationChats] = useState([]);
+  const [investigationTicket, setInvestigationTicket] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (currentUser?.role !== 'admin' || !investigateTicketId) {
+      setInvestigationChats([]);
+      setInvestigationTicket(null);
+      return;
+    }
+    (async () => {
+      try {
+        const [chatsList, related, allTickets] = await Promise.all([
+          api.getChats({ investigate: investigateTicketId }),
+          api.getSupportRelatedChats(investigateTicketId).catch(() => []),
+          api.getAdminSupportTickets({}),
+        ]);
+        if (cancelled) return;
+        setInvestigationChats(chatsList);
+        setInvestigationTicket(allTickets.find(t => String(t.id) === String(investigateTicketId)) || null);
+      } catch (err) {
+        if (!cancelled) notify.error(err.message || 'Не удалось загрузить переписку для расследования.');
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [investigateTicketId, currentUser?.role]);
   const [activeChatId, setActiveChatId] = useState(null);
   const [input, setInput] = useState('');
   const [file, setFile] = useState(null);
   const chatEndRef = useRef(null);
   const typingTimeoutRef = useRef(null);
 
+  // Active support ticket (when activeChat is a support chat).
+  const [activeTicket, setActiveTicket] = useState(null);
+  const [ticketLoading, setTicketLoading] = useState(false);
+
+  // In investigation mode (admin opened a ticket via ?investigate=N), the
+  // chat list is taken entirely from the backend response which already
+  // contains the admin's own chats + task chats of the related task.
+  const inInvestigation = currentUser?.role === 'admin' && !!investigationChats.length;
+
   const myChats = useMemo(() => {
     if (!currentUser) return [];
-    if (currentUser.role === 'admin') return chats;
-    return chats.filter(c => c.participants.includes(currentUser.id));
-  }, [chats, currentUser]);
+    if (inInvestigation) return investigationChats;
+    return chats.filter(c => c.participants?.includes(currentUser.id));
+  }, [chats, investigationChats, currentUser, inInvestigation]);
+
+  // For investigation: split chats into "mine" (admin participates) and
+  // "investigation" (read-only, task chats of related task).
+  const investigationGroups = useMemo(() => {
+    if (!inInvestigation || !currentUser) return null;
+    const mine = [];
+    const probe = [];
+    investigationChats.forEach(c => {
+      if (c.participants?.includes(currentUser.id)) mine.push(c);
+      else probe.push(c);
+    });
+    return { mine, probe };
+  }, [inInvestigation, investigationChats, currentUser]);
+
+  // Read-only when current user is admin and is NOT a participant of the active chat.
+  const isReadOnlyForAdmin = useMemo(() => {
+    if (currentUser?.role !== 'admin') return false;
+    const active = myChats.find(c => c.id === activeChatId);
+    if (!active) return false;
+    return !active.participants?.includes(currentUser.id);
+  }, [activeChatId, myChats, currentUser]);
 
   // Handle incoming navigation state (chatId, taskId, etc.)
   useEffect(() => {
@@ -139,6 +211,38 @@ export default function Messenger() {
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeChatId, chats]);
+
+  // Load support ticket when active chat is a support chat
+  const _activeChatForTicket = chats.find(c => c.id === activeChatId);
+  useEffect(() => {
+    let cancelled = false;
+    setActiveTicket(null);
+    if (!_activeChatForTicket || _activeChatForTicket.chatType !== 'support') return;
+    setTicketLoading(true);
+    (async () => {
+      try {
+        const list = currentUser?.role === 'admin'
+          ? await api.getAdminSupportTickets({})
+          : await api.getMySupportTickets();
+        if (cancelled) return;
+        const t = list.find(x => x.chatId === _activeChatForTicket.id);
+        setActiveTicket(t || null);
+      } catch { /* ignore */ }
+      finally { if (!cancelled) setTicketLoading(false); }
+    })();
+    return () => { cancelled = true; };
+  }, [activeChatId, _activeChatForTicket?.chatType, currentUser?.role]);
+
+  const reloadTicket = async () => {
+    if (!_activeChatForTicket || _activeChatForTicket.chatType !== 'support') return;
+    try {
+      const list = currentUser?.role === 'admin'
+        ? await api.getAdminSupportTickets({})
+        : await api.getMySupportTickets();
+      const t = list.find(x => x.chatId === _activeChatForTicket.id);
+      setActiveTicket(t || null);
+    } catch { /* ignore */ }
+  };
 
   if (!currentUser) return null;
 
@@ -245,22 +349,15 @@ export default function Messenger() {
         </div>
 
         <div className="flex-1 overflow-y-auto">
-          {myChats.length === 0 ? (
-            <div className="p-10 text-center text-slate-400 mt-8">
-              <div className="w-16 h-16 bg-slate-50 rounded-3xl flex items-center justify-center mx-auto mb-4 grayscale">💬</div>
-              <p className="text-sm font-bold">Список пуст</p>
-            </div>
-          ) : (
-            myChats.map(chat => {
+          {(() => {
+            const renderChat = (chat, isProbe = false) => {
               const participants = chat.participants.map(pid => users.find(u => u.id === pid)).filter(Boolean);
               const otherParticipants = participants.filter(p => p.id !== currentUser.id);
               const mainOther = otherParticipants[0] || participants[0];
-              
               const isActive = chat.id === activeChatId;
               const unreadCount = chat.messages.filter(m => m.senderId !== currentUser.id && !m.isRead).length;
               const lastMsg = chat.messages[chat.messages.length - 1];
               const otherIsOnline = mainOther ? onlineUsers[mainOther.id]?.status === 'online' : false;
-
               return (
                 <button
                   key={chat.id}
@@ -270,14 +367,14 @@ export default function Messenger() {
                   }`}
                 >
                   {isActive && <div className="absolute left-0 top-0 bottom-0 w-1 bg-indigo-500" />}
+                  {isProbe && !isActive && <div className="absolute left-0 top-0 bottom-0 w-1 bg-amber-400/60" />}
                   <Avatar name={mainOther?.name || '?'} colorIdx={(mainOther?.id || 0)} isOnline={otherIsOnline} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between mb-0.5">
                       <p className={`text-sm font-black truncate ${isActive ? 'text-indigo-600' : 'text-slate-800'}`}>
-                        {mainOther?.name || 'Пользователь'}
-                        {currentUser.role === 'admin' && otherParticipants[1] && (
-                          <span className="text-slate-400 font-medium"> & {otherParticipants[1].name}</span>
-                        )}
+                        {currentUser.role === 'admin' && otherParticipants.length >= 2
+                          ? otherParticipants.map(p => p.name).join(' ⟷ ')
+                          : (mainOther?.name || 'Пользователь')}
                       </p>
                       {lastMsg && (
                         <span className="text-[9px] font-bold text-slate-400 uppercase">
@@ -288,6 +385,12 @@ export default function Messenger() {
                     {chat.taskId && (
                       <p className="text-[9px] font-black text-indigo-500 uppercase tracking-widest mb-1 truncate">
                         {tasks.find(t => t.id === chat.taskId)?.title || 'Задача'}
+                      </p>
+                    )}
+                    {chat.chatType === 'support' && (
+                      <p className="text-[9px] font-black text-rose-500 uppercase tracking-widest mb-1 truncate inline-flex items-center gap-1">
+                        <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M18.364 5.636l-3.536 3.536m0 5.656l3.536 3.536M9.172 9.172L5.636 5.636m3.536 9.192l-3.536 3.536M21 12a9 9 0 11-18 0 9 9 0 0118 0zm-5 0a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
+                        Тикет поддержки
                       </p>
                     )}
                     <div className="flex items-center justify-between gap-2">
@@ -307,8 +410,49 @@ export default function Messenger() {
                   </div>
                 </button>
               );
-            })
-          )}
+            };
+
+            if (inInvestigation && investigationGroups) {
+              const { mine, probe } = investigationGroups;
+              return (
+                <>
+                  {mine.length > 0 && (
+                    <>
+                      <div className="px-5 py-2.5 bg-slate-50/50 border-b border-slate-100">
+                        <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Тикет с пользователем</p>
+                      </div>
+                      {mine.map(c => renderChat(c, false))}
+                    </>
+                  )}
+                  {probe.length > 0 ? (
+                    <>
+                      <div className="px-5 py-2.5 bg-amber-50 border-b border-amber-200">
+                        <p className="text-[9px] font-black text-amber-700 uppercase tracking-widest inline-flex items-center gap-1.5">
+                          <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                          Переписка по задаче · только чтение
+                        </p>
+                      </div>
+                      {probe.map(c => renderChat(c, true))}
+                    </>
+                  ) : (
+                    <div className="p-6 text-center">
+                      <p className="text-[11px] text-slate-400 font-medium">К этому тикету не привязана задача — переписка сторон не доступна.</p>
+                    </div>
+                  )}
+                </>
+              );
+            }
+
+            if (myChats.length === 0) {
+              return (
+                <div className="p-10 text-center text-slate-400 mt-8">
+                  <div className="w-16 h-16 bg-slate-50 rounded-3xl flex items-center justify-center mx-auto mb-4 grayscale">💬</div>
+                  <p className="text-sm font-bold">Список пуст</p>
+                </div>
+              );
+            }
+            return myChats.map(c => renderChat(c, false));
+          })()}
         </div>
       </aside>
 
@@ -376,6 +520,95 @@ export default function Messenger() {
                 )}
               </div>
             </div>
+
+            {/* Investigation banner (admin reading task-chat through ticket) */}
+            {isReadOnlyForAdmin && (
+              <div className="bg-amber-50 border-b border-amber-200 px-8 py-3 flex items-center gap-3 flex-wrap">
+                <svg className="w-4 h-4 text-amber-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-black uppercase tracking-widest text-amber-800">
+                    Режим расследования{investigationTicket ? ` · тикет #${investigationTicket.id}` : ''}
+                  </p>
+                  <p className="text-[11px] text-amber-700/80 font-medium mt-0.5">
+                    Вы изучаете переписку сторон. Стороны не уведомлены. Отправка сообщений отключена.
+                  </p>
+                </div>
+                <button
+                  onClick={() => navigate('/admin/support')}
+                  className="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider text-amber-700 hover:bg-amber-100 transition-colors"
+                >
+                  Закрыть просмотр
+                </button>
+              </div>
+            )}
+
+            {/* Support ticket bar */}
+            {activeChat.chatType === 'support' && activeTicket && (() => {
+              const sm = SUPPORT_STATUS[activeTicket.status] || SUPPORT_STATUS.open;
+              const isAdmin = currentUser.role === 'admin';
+              const isClosed = activeTicket.status === 'closed';
+              return (
+                <div className="bg-white border-b border-slate-200 px-8 py-3 flex items-center justify-between gap-4 flex-wrap">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Тикет #{activeTicket.id}</span>
+                    <span className="text-sm font-bold text-slate-700 truncate">{activeTicket.subject}</span>
+                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${sm.pill}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${sm.dot}`} />
+                      {sm.label}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isAdmin && !isClosed && (
+                      <>
+                        {activeTicket.status !== 'awaiting_user' && (
+                          <button
+                            onClick={async () => {
+                              try { await api.updateSupportTicketStatus(activeTicket.id, 'awaiting_user'); reloadTicket(); }
+                              catch (err) { notify.error(err.message || 'Ошибка'); }
+                            }}
+                            className="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider text-amber-600 hover:bg-amber-50 transition-colors"
+                          >
+                            Ждёт пользователя
+                          </button>
+                        )}
+                        <button
+                          onClick={async () => {
+                            try { await api.updateSupportTicketStatus(activeTicket.id, 'closed'); reloadTicket(); notify.success('Тикет закрыт'); }
+                            catch (err) { notify.error(err.message || 'Ошибка'); }
+                          }}
+                          className="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-emerald-600 hover:bg-emerald-500 text-white transition-colors"
+                        >
+                          Закрыть
+                        </button>
+                      </>
+                    )}
+                    {isAdmin && isClosed && (
+                      <button
+                        onClick={async () => {
+                          try { await api.updateSupportTicketStatus(activeTicket.id, 'in_progress'); reloadTicket(); notify.success('Тикет переоткрыт'); }
+                          catch (err) { notify.error(err.message || 'Ошибка'); }
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider text-indigo-600 hover:bg-indigo-50 transition-colors"
+                      >
+                        Переоткрыть
+                      </button>
+                    )}
+                    {!isAdmin && !isClosed && (
+                      <button
+                        onClick={async () => {
+                          if (!window.confirm('Закрыть обращение? Дальше писать в нём будет нельзя — создайте новое, если потребуется.')) return;
+                          try { await api.resolveSupportTicket(activeTicket.id); reloadTicket(); notify.success('Обращение закрыто'); }
+                          catch (err) { notify.error(err.message || 'Ошибка'); }
+                        }}
+                        className="px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider bg-emerald-600 hover:bg-emerald-500 text-white transition-colors"
+                      >
+                        Решено
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Messages Feed */}
             <div className="flex-1 overflow-y-auto p-10 space-y-6">
@@ -459,6 +692,23 @@ export default function Messenger() {
             </div>
 
             {/* Typing & Input */}
+            {isReadOnlyForAdmin ? (
+              <div className="bg-white border-t border-slate-200 px-6 py-5 text-center text-xs font-bold text-slate-400 uppercase tracking-widest">
+                Только для чтения · отправка сообщений недоступна в режиме расследования
+              </div>
+            ) : activeChat.chatType === 'support' && activeTicket?.status === 'closed' && currentUser.role !== 'admin' ? (
+              <div className="bg-white border-t border-slate-200 px-6 py-5 flex items-center justify-between gap-3 flex-wrap">
+                <div className="text-sm text-slate-600 font-medium">
+                  Тикет закрыт. Если возникнет новый вопрос — создайте новое обращение.
+                </div>
+                <button
+                  onClick={() => navigate('/support')}
+                  className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-black uppercase tracking-wider transition-colors"
+                >
+                  Создать новое обращение
+                </button>
+              </div>
+            ) : (
             <div className="bg-white border-t border-slate-200 px-6 py-4 flex flex-col gap-3">
               {file && (
                 <div className="flex items-center justify-between bg-slate-50 p-2 pl-4 rounded-xl border border-slate-200 border-dashed">
@@ -499,6 +749,7 @@ export default function Messenger() {
                 </button>
               </form>
             </div>
+            )}
           </>
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center text-center p-10">

@@ -6,6 +6,28 @@ const Groq = require('groq-sdk');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+
+// Rate-limit for publishing tasks: max 20 per hour per user (JWT userId preferred,
+// IP as fallback using the IPv6-safe helper).
+const createTaskLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req, res) => req.user?.userId ? `u:${req.user.userId}` : ipKeyGenerator(req, res),
+  message: { error: 'Слишком много задач за короткое время. Попробуйте позже.' },
+});
+
+// Rate-limit for applying to tasks: 30 applications per hour per student.
+const applyTaskLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req, res) => req.user?.userId ? `u:${req.user.userId}` : ipKeyGenerator(req, res),
+  message: { error: 'Слишком много откликов за короткое время. Попробуйте позже.' },
+});
 
 // Настройка Multer
 const storage = multer.diskStorage({
@@ -51,22 +73,20 @@ async function buildTask(row) {
 
   const appRes = await pool.query(
     `SELECT a.student_id as "userId", a.about_me as "aboutMe", a.approach, a.applied_at as "appliedAt",
-            u.name, u.avatar_url as "avatarUrl", s.is_premium as "isPremium"
-     FROM applications a 
+            u.name, u.avatar_url as "avatarUrl",
+            s.is_premium as "isPremiumFlag", s.premium_until as "premiumUntil"
+     FROM applications a
      JOIN users u ON u.user_id = a.student_id
      JOIN students s ON s.student_id = a.student_id
      WHERE a.task_id = $1
-     ORDER BY s.is_premium DESC, a.applied_at DESC`,
+     ORDER BY (s.is_premium AND s.premium_until > NOW()) DESC, a.applied_at DESC`,
     [row.task_id]
   );
   task.applicants = appRes.rows.map(a => ({
     userId: a.userId,
     name: a.name,
     avatarUrl: a.avatarUrl || '',
-    isPremium: a.isPremium && new Date(a.premium_until) > new Date(), // Wait, I don't have premium_until here. 
-    // Actually, usually users join gives everything. 
-    // Let's simplify and just use a boolean for priority if it's active.
-    isPremium: a.isPremium, 
+    isPremium: !!(a.isPremiumFlag && a.premiumUntil && new Date(a.premiumUntil) > new Date()),
     aboutMe: a.aboutMe || '',
     approach: a.approach || '',
     appliedAt: new Date(a.appliedAt).getTime(),
@@ -83,6 +103,82 @@ async function buildTask(row) {
   }));
 
   return task;
+}
+
+// Batch builder for GET /api/tasks — avoids N+1 by fetching all applications
+// and all attachments for the given task ids in two queries.
+async function buildTasksList(rows) {
+  if (!rows.length) return [];
+  const taskIds = rows.map(r => r.task_id);
+
+  const appRes = await pool.query(
+    `SELECT a.task_id, a.student_id as "userId", a.about_me as "aboutMe", a.approach, a.applied_at as "appliedAt",
+            u.name, u.avatar_url as "avatarUrl",
+            s.is_premium as "isPremiumFlag", s.premium_until as "premiumUntil"
+     FROM applications a
+     JOIN users u ON u.user_id = a.student_id
+     JOIN students s ON s.student_id = a.student_id
+     WHERE a.task_id = ANY($1::int[])
+     ORDER BY (s.is_premium AND s.premium_until > NOW()) DESC, a.applied_at DESC`,
+    [taskIds]
+  );
+
+  const attachRes = await pool.query(
+    `SELECT task_id, attachment_id as id, file_name as name, file_path as path,
+            file_size as size, file_type as type
+     FROM task_attachments WHERE task_id = ANY($1::int[])`,
+    [taskIds]
+  );
+
+  const appsByTask = new Map();
+  for (const a of appRes.rows) {
+    if (!appsByTask.has(a.task_id)) appsByTask.set(a.task_id, []);
+    appsByTask.get(a.task_id).push({
+      userId: a.userId,
+      name: a.name,
+      avatarUrl: a.avatarUrl || '',
+      isPremium: !!(a.isPremiumFlag && a.premiumUntil && new Date(a.premiumUntil) > new Date()),
+      aboutMe: a.aboutMe || '',
+      approach: a.approach || '',
+      appliedAt: new Date(a.appliedAt).getTime(),
+    });
+  }
+
+  const attachByTask = new Map();
+  for (const at of attachRes.rows) {
+    if (!attachByTask.has(at.task_id)) attachByTask.set(at.task_id, []);
+    attachByTask.get(at.task_id).push({
+      id: at.id, name: at.name, path: at.path, size: at.size, type: at.type,
+      url: `/uploads/${path.basename(at.path)}`,
+    });
+  }
+
+  return rows.map(row => ({
+    id: row.task_id,
+    title: row.title,
+    description: row.description,
+    companyId: row.company_id,
+    companyName: row.company_name,
+    categoryId: row.category_id,
+    categoryName: row.category_name || null,
+    difficultyId: row.difficulty_id,
+    difficultyName: row.difficulty_name || null,
+    status: row.status,
+    assignedTo: row.assigned_to,
+    deadline: row.deadline || null,
+    budget: row.budget ? parseFloat(row.budget) : null,
+    createdAt: row.created_at,
+    mentorId: row.mentor_id,
+    mentorSharePct: row.mentor_share_pct || 0,
+    paymentStatus: row.payment_status || 'Pending',
+    startedAt: row.started_at || null,
+    submittedAt: row.submitted_at || null,
+    instructions: row.instructions || '',
+    workResult: row.work_result || '',
+    revisionNotes: row.revision_notes || '',
+    applicants: appsByTask.get(row.task_id) || [],
+    attachments: attachByTask.get(row.task_id) || [],
+  }));
 }
 
 // Обновить ранг студента по опыту
@@ -144,44 +240,67 @@ router.post('/suggest-difficulty', auth, async (req, res) => {
 
     if (!process.env.GROQ_API_KEY) {
       console.error('GROQ_API_KEY is missing in .env');
-      return res.json({ difficultyId: 2, difficultyName: 'Элементарный', reason: 'ИИ не настроен (ключ отсутствует).' });
+      return res.status(500).json({ error: 'ИИ не настроен на сервере (нет API-ключа).' });
     }
 
     const client = new Groq({ apiKey: process.env.GROQ_API_KEY });
 
     const message = await client.chat.completions.create({
-      model: 'llama-3.1-8b-instant',
-      max_tokens: 300,
+      model: 'llama-3.3-70b-versatile',
+      temperature: 0.2,
+      max_tokens: 200,
       response_format: { type: 'json_object' },
       messages: [
         {
           role: 'system',
-          content: `Ты — ИИ-эксперт по оценке сложности IT-задач. Выдай уровень сложности от 1 до 8.
-          1-2: Начальный/Элементарный (крайне просто).
-          3-4: Базовый/Средний (API, React, простые формы).
-          5-6: Повышенный/Высокий (БД, Авторизация, Docker, сложная логика).
-          7-8: Сложный/Экспертный (Архитектура, Go, Kubernetes, Stripe, нагрузка).
-          
-          ОТВЕЧАЙ ТОЛЬКО JSON: {"difficultyId": 1-8}`
+          content:
+`Ты — ИИ-эксперт по оценке сложности IT/дизайн/контент задач для биржи студенческих работ ProStart.
+Выдай уровень сложности — целое число от 1 до 8.
+
+Шкала уровней:
+1 «Начальный»     — мини-правки, рерайт абзаца, поиск картинок, расстановка тегов в HTML без вёрстки.
+2 «Элементарный»  — простой текст 1–2 страницы, оформить презентацию по готовому контенту, статичная HTML-страница без интерактива.
+3 «Базовый»       — лендинг по готовому макету, простая форма с валидацией, парсинг CSV скриптом, лёгкое API без авторизации.
+4 «Средний»       — SPA-страница на React/Vue с состоянием, REST API из 5–10 эндпоинтов с базой, Telegram-бот с командами.
+5 «Повышенный»    — авторизация JWT, ролевой доступ, интеграция платежей, чат с WebSocket, развёртывание Docker.
+6 «Высокий»       — фоновые очереди, оптимизация SQL и индексы под нагрузку, интеграция с внешними API, CI/CD.
+7 «Сложный»       — микросервисная архитектура, нестандартная бизнес-логика, ML-инференс, real-time на тысячи клиентов.
+8 «Экспертный»    — высоконагруженные распределённые системы, Kubernetes, шардирование БД, аудит безопасности, NDA-уровень.
+
+Правила:
+— Не скатывайся к 1–2 для всего подряд. Если есть упоминание React, Node, Express, БД, авторизации — это уже минимум 4.
+— Бюджет — вторичный сигнал. Низкий бюджет НЕ означает простую задачу.
+— Если описание короткое и неинформативное — дай 3 (Базовый), а не 1.
+— Учитывай совокупность технологий и объём работ.
+
+Формат ответа (СТРОГО): {"difficultyId": <число от 1 до 8>}`
         },
-        { 
-          role: 'user', 
-          content: `Task: ${title}\nDescription: ${description}\nBudget: ${budget || 0} RUB` 
+        {
+          role: 'user',
+          content: `Оцени сложность и верни JSON.\nНазвание: ${title}\nОписание: ${description}\nБюджет: ${budget || 0} RUB${deadline ? `\nДедлайн: ${deadline}` : ''}`
         },
       ],
     });
 
-    let text = message.choices[0].message.content.trim();
-    text = text.replace(/^```json\s*|```$/g, '');
-    const result = JSON.parse(text);
+    const text = message.choices[0].message.content.trim();
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (e) {
+      console.error('AI returned non-JSON:', text);
+      return res.status(502).json({ error: 'ИИ вернул некорректный формат ответа. Попробуйте ещё раз.' });
+    }
 
-    res.json({ 
-      difficultyId: parseInt(result.difficultyId) || 2, 
-      difficultyName: 'Оцененный уровень'
-    });
+    let difficultyId = parseInt(parsed.difficultyId);
+    if (!Number.isInteger(difficultyId) || difficultyId < 1 || difficultyId > 8) {
+      console.error('AI returned invalid difficultyId:', parsed);
+      return res.status(502).json({ error: 'ИИ вернул некорректный уровень сложности. Попробуйте ещё раз.' });
+    }
+
+    res.json({ difficultyId });
   } catch (err) {
     console.error('AI Suggestion Error:', err.message);
-    res.json({ difficultyId: 2, error: err.message });
+    res.status(502).json({ error: 'Не удалось определить сложность: ' + err.message });
   }
 });
 
@@ -210,7 +329,7 @@ router.get('/', async (req, res) => {
     query += ' ORDER BY t.created_at DESC';
 
     const { rows } = await pool.query(query, params);
-    const tasks = await Promise.all(rows.map(buildTask));
+    const tasks = await buildTasksList(rows);
     res.json(tasks);
   } catch (err) {
     console.error('Get tasks error:', err);
@@ -244,7 +363,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // ─── POST /api/tasks ──────────────────────────────────────────────────────────
-router.post('/', auth, upload.array('files', 10), async (req, res) => {
+router.post('/', auth, createTaskLimiter, upload.array('files', 10), async (req, res) => {
   try {
     if (req.user.role !== 'company') {
       return res.status(403).json({ error: 'Только компании могут публиковать задачи.' });
@@ -253,6 +372,10 @@ router.post('/', auth, upload.array('files', 10), async (req, res) => {
     const { title, description, categoryId, difficultyId, deadline, budget } = req.body;
     if (!title || !description) {
       return res.status(400).json({ error: 'Заполните название и описание.' });
+    }
+    const budgetNum = budget !== undefined && budget !== null && budget !== '' ? parseFloat(budget) : null;
+    if (budgetNum === null || isNaN(budgetNum) || budgetNum < 500) {
+      return res.status(400).json({ error: 'Минимальный бюджет задачи — 500 ₽.' });
     }
 
     // Validate category and difficulty if provided
@@ -269,7 +392,7 @@ router.post('/', auth, upload.array('files', 10), async (req, res) => {
       `INSERT INTO tasks (title, description, company_id, category_id, difficulty_id, deadline, budget, status)
        VALUES ($1, $2, $3, $4, $5, $6, $7, 'Open')
        RETURNING task_id`,
-      [title, description, req.user.userId, categoryId || null, difficultyId || null, deadline || null, budget || null]
+      [title, description, req.user.userId, categoryId || null, difficultyId || null, deadline || null, budgetNum]
     );
 
     const taskId = taskResult.rows[0].task_id;
@@ -335,7 +458,13 @@ router.patch('/:id', auth, upload.array('files', 10), async (req, res) => {
       fields.push(`difficulty_id = $${idx++}`); values.push(difficultyId);
     }
     if (deadline !== undefined) { fields.push(`deadline = $${idx++}`); values.push(deadline || null); }
-    if (budget !== undefined) { fields.push(`budget = $${idx++}`); values.push(budget || null); }
+    if (budget !== undefined) {
+      const budgetNum = budget !== null && budget !== '' ? parseFloat(budget) : null;
+      if (budgetNum === null || isNaN(budgetNum) || budgetNum < 500) {
+        return res.status(400).json({ error: 'Минимальный бюджет задачи — 500 ₽.' });
+      }
+      fields.push(`budget = $${idx++}`); values.push(budgetNum);
+    }
 
     if (!fields.length) return res.status(400).json({ error: 'Нечего обновлять.' });
 
@@ -395,7 +524,7 @@ router.delete('/:id', auth, async (req, res) => {
 });
 
 // ─── POST /api/tasks/:id/apply ────────────────────────────────────────────────
-router.post('/:id/apply', auth, async (req, res) => {
+router.post('/:id/apply', auth, applyTaskLimiter, async (req, res) => {
   try {
     if (req.user.role !== 'student') {
       return res.status(403).json({ error: 'Только студенты могут откликаться.' });
@@ -558,6 +687,31 @@ router.patch('/:id/assign', auth, async (req, res) => {
       `UPDATE tasks SET assigned_to = $1, status = 'Assigned', mentor_id = $2, mentor_share_pct = $3, payment_status = 'Funded' WHERE task_id = $4`,
       [studentId, mentorId || null, mentorSharePct || 0, taskId]
     );
+
+    // Auto-create task chat (company ↔ student) if it doesn't already exist.
+    // This guarantees both sides see a "Чат" entry immediately after assignment.
+    try {
+      const existingChat = await pool.query(
+        `SELECT c.chat_id FROM chats c
+         JOIN chat_participants cp1 ON cp1.chat_id = c.chat_id AND cp1.user_id = $2
+         JOIN chat_participants cp2 ON cp2.chat_id = c.chat_id AND cp2.user_id = $3
+         WHERE c.task_id = $1
+         AND (SELECT COUNT(*) FROM chat_participants WHERE chat_id = c.chat_id) = 2`,
+        [taskId, req.user.userId, studentId]
+      );
+      if (!existingChat.rows.length) {
+        const chatRes = await pool.query(
+          "INSERT INTO chats (task_id, chat_type) VALUES ($1, 'task') RETURNING chat_id",
+          [taskId]
+        );
+        await pool.query(
+          'INSERT INTO chat_participants (chat_id, user_id) VALUES ($1, $2), ($1, $3)',
+          [chatRes.rows[0].chat_id, req.user.userId, studentId]
+        );
+      }
+    } catch (chatErr) {
+      console.error('Auto-create task chat failed:', chatErr.message);
+    }
 
     const taskRes = await pool.query(
       `SELECT t.*, u.name as company_name,

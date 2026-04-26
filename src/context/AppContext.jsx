@@ -101,11 +101,22 @@ export function AppProvider({ children }) {
   useEffect(() => {
     if (currentUser) {
       const s = io(import.meta.env.VITE_API_URL || '/', {
-        transports: ['websocket']
+        transports: ['websocket', 'polling'],
+        auth: { token: getToken() },
+        reconnection: true,
+        reconnectionAttempts: Infinity,
+        reconnectionDelay: 1000,
+        reconnectionDelayMax: 5000,
       });
-      
+
       s.on('connect', () => {
-        s.emit('join', currentUser.id);
+        // Server derives userId from JWT; no need to send it.
+        s.emit('join');
+        refreshNotifications();
+      });
+
+      s.on('connect_error', (err) => {
+        console.warn('Socket connect_error:', err.message);
       });
       
       s.on('presence', ({ userId, status, lastSeen }) => {
@@ -125,6 +136,21 @@ export function AppProvider({ children }) {
         setNotifications(prev => [notification, ...prev]);
         // Trigger a custom event for global toast
         window.dispatchEvent(new CustomEvent('app_notification', { detail: notification }));
+      });
+
+      s.on('support_ticket_created', (payload) => {
+        // Lightweight in-app toast for admins. The admin support page will
+        // refresh on its own when the user reloads/clicks Tabs.
+        if (currentUser?.role === 'admin') {
+          window.dispatchEvent(new CustomEvent('app_notification', {
+            detail: {
+              id: 'support-' + payload.ticketId,
+              text: `Новое обращение в поддержку: ${payload.subject}`,
+              isRead: false,
+              link: '/admin/support',
+            }
+          }));
+        }
       });
 
       s.on('new_message', ({ chatId, message }) => {
@@ -160,7 +186,23 @@ export function AppProvider({ children }) {
       });
 
       setSocket(s);
-      return () => s.disconnect();
+
+      // Polling-страховка: если сокет упал, уведомления всё равно дойдут.
+      const pollTimer = setInterval(() => {
+        refreshNotifications();
+      }, 30000);
+
+      // Догнать пропущенные уведомления при возврате во вкладку.
+      const onVisible = () => {
+        if (document.visibilityState === 'visible') refreshNotifications();
+      };
+      document.addEventListener('visibilitychange', onVisible);
+
+      return () => {
+        s.disconnect();
+        clearInterval(pollTimer);
+        document.removeEventListener('visibilitychange', onVisible);
+      };
     } else {
       setSocket(null);
     }
@@ -454,7 +496,7 @@ export function AppProvider({ children }) {
 
   const setChatTyping = useCallback((chatId, isTyping) => {
     if (socket && currentUser) {
-      socket.emit('typing', { chatId, userId: currentUser.id, isTyping });
+      socket.emit('typing', { chatId, isTyping });
     }
   }, [socket, currentUser]);
 

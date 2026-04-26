@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 
 export default function Modal({ isOpen, onClose, title, children, maxWidth = 'max-w-lg' }) {
   useEffect(() => {
@@ -9,13 +10,15 @@ export default function Modal({ isOpen, onClose, title, children, maxWidth = 'ma
 
   if (!isOpen) return null;
 
-  return (
+  // Portal to <body> so any ancestor with `transform`/`filter`/`backdrop-blur`
+  // (e.g. the sticky Header) doesn't break our fixed positioning.
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm overflow-y-auto"
       onClick={onClose}
     >
       <div
-        className={`card w-full ${maxWidth} p-6 relative max-h-[90vh] overflow-y-auto`}
+        className={`card w-full ${maxWidth} p-6 relative my-auto max-h-[calc(100vh-2rem)] overflow-y-auto`}
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-5">
@@ -31,6 +34,7 @@ export default function Modal({ isOpen, onClose, title, children, maxWidth = 'ma
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

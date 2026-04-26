@@ -21,6 +21,9 @@ import NotFound from './pages/NotFound';
 import AdminDashboard from './pages/admin/AdminDashboard';
 import AdminUsers from './pages/admin/AdminUsers';
 import AdminTasks from './pages/admin/AdminTasks';
+import AdminCategories from './pages/admin/AdminCategories';
+import AdminSupport from './pages/admin/AdminSupport';
+import Support from './pages/Support';
 
 function PrivateRoute({ children }) {
   const { currentUser } = useApp();
@@ -78,14 +81,15 @@ function LoadingScreen() {
 function AppRoutes() {
   const { loading, currentUser } = useApp();
   const location = useLocation();
-  const hideFooter = location.pathname === '/messenger' || location.pathname.startsWith('/admin');
+  const hideFooter = location.pathname === '/messenger' || location.pathname.startsWith('/admin') || location.pathname === '/login' || location.pathname === '/register';
+  const hideHeader = location.pathname === '/login' || location.pathname === '/register';
 
   if (loading) return <LoadingScreen />;
 
   return (
     <div className="min-h-screen flex flex-col">
       <ScrollToTop />
-      <Header />
+      {!hideHeader && <Header />}
       <main className="flex-1">
         <Routes>
           <Route path="/" element={
@@ -121,6 +125,9 @@ function AppRoutes() {
           <Route path="/admin" element={<AdminRoute><AdminDashboard /></AdminRoute>} />
           <Route path="/admin/users" element={<AdminRoute><AdminUsers /></AdminRoute>} />
           <Route path="/admin/tasks" element={<AdminRoute><AdminTasks /></AdminRoute>} />
+          <Route path="/admin/categories" element={<AdminRoute><AdminCategories /></AdminRoute>} />
+          <Route path="/admin/support" element={<AdminRoute><AdminSupport /></AdminRoute>} />
+          <Route path="/support" element={<PrivateRoute><Support /></PrivateRoute>} />
 
           <Route path="*" element={<NotFound />} />
         </Routes>

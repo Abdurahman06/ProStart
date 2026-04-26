@@ -38,7 +38,6 @@ function renderTasks(tasksToRender) {
                 Чат
             </button>` : '';
 
-        // Отображение уровня задачи с учетом новых названий
         function mapLevel(level) {
             switch (level) {
                 case 'Junior': return 'Легчайший';

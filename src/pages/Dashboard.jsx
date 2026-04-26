@@ -19,7 +19,16 @@ function Stars({ rating, size = 'w-4 h-4' }) {
 }
 
 // ─── Student Dashboard ────────────────────────────────────────
-function StudentDashboard({ currentUser, tasks = [], navigate, openSupport }) {
+function StudentDashboard({ currentUser, tasks = [], navigate, openSupport, findOrCreateChatByTask }) {
+  const openTaskChat = async (task, e) => {
+    e?.stopPropagation();
+    try {
+      const chat = await findOrCreateChatByTask(task.id);
+      if (chat) navigate('/messenger', { state: { chatId: chat.id } });
+    } catch (err) {
+      console.error('Open task chat error:', err.message);
+    }
+  };
   const navigateToSupport = async () => {
     const chat = await openSupport();
     if (chat) navigate('/messenger', { state: { chatId: chat.id } });
@@ -154,6 +163,79 @@ function StudentDashboard({ currentUser, tasks = [], navigate, openSupport }) {
         </div>
       )}
 
+      {/* Student warnings: application limit and premium expiry */}
+      {currentUser.role === 'student' && (() => {
+        const limit = currentUser.isPremium ? 100 : 30;
+        const used = currentUser.appsThisMonth || 0;
+        const left = Math.max(0, limit - used);
+        const limitReached = used >= limit;
+        const limitLow = !limitReached && left <= Math.max(3, Math.round(limit * 0.1));
+
+        const premiumExpiresSoon = (() => {
+          if (!currentUser.isPremium || !currentUser.premiumUntil) return false;
+          const daysLeft = (new Date(currentUser.premiumUntil) - new Date()) / (1000 * 60 * 60 * 24);
+          return daysLeft > 0 && daysLeft <= 7;
+        })();
+
+        const warnings = [];
+        if (limitReached) warnings.push({
+          tone: 'rose',
+          title: 'Лимит откликов исчерпан',
+          text: currentUser.isPremium
+            ? `Вы использовали все ${limit} откликов этого месяца. Лимит обновится 1-го числа.`
+            : `Вы использовали все ${limit} бесплатных откликов. Активируйте Premium, чтобы получить ещё 100 откликов.`,
+          cta: currentUser.isPremium ? null : { label: 'Активировать Premium', onClick: () => navigate('/profile') },
+        });
+        else if (limitLow) warnings.push({
+          tone: 'amber',
+          title: `Осталось ${left} ${left === 1 ? 'отклик' : left < 5 ? 'отклика' : 'откликов'}`,
+          text: currentUser.isPremium
+            ? 'Лимит обновится 1-го числа следующего месяца.'
+            : 'Когда лимит закончится, отклики станут недоступны до следующего месяца или покупки Premium.',
+          cta: currentUser.isPremium ? null : { label: 'Получить Premium (+70 откликов)', onClick: () => navigate('/profile') },
+        });
+
+        if (premiumExpiresSoon) {
+          const daysLeft = Math.ceil((new Date(currentUser.premiumUntil) - new Date()) / (1000 * 60 * 60 * 24));
+          warnings.push({
+            tone: 'amber',
+            title: `Premium истекает через ${daysLeft} ${daysLeft === 1 ? 'день' : daysLeft < 5 ? 'дня' : 'дней'}`,
+            text: `Действует до ${new Date(currentUser.premiumUntil).toLocaleDateString('ru')}. После истечения лимит откликов снизится до 30/мес.`,
+            cta: { label: 'Продлить Premium', onClick: () => navigate('/profile') },
+          });
+        }
+
+        if (!warnings.length) return null;
+        const palette = {
+          rose: 'bg-rose-50 border-rose-200 text-rose-800',
+          amber: 'bg-amber-50 border-amber-200 text-amber-900',
+        };
+        const btnPalette = {
+          rose: 'bg-rose-600 hover:bg-rose-500 text-white',
+          amber: 'bg-amber-500 hover:bg-amber-400 text-slate-900',
+        };
+        return (
+          <div className="space-y-3 mb-8">
+            {warnings.map((w, i) => (
+              <div key={i} className={`rounded-2xl border p-4 md:p-5 flex flex-col md:flex-row md:items-center gap-3 md:gap-5 ${palette[w.tone]}`}>
+                <div className="flex-1">
+                  <div className="text-sm font-black uppercase tracking-wider mb-1">{w.title}</div>
+                  <div className="text-xs font-medium opacity-90">{w.text}</div>
+                </div>
+                {w.cta && (
+                  <button
+                    onClick={w.cta.onClick}
+                    className={`shrink-0 px-5 py-2.5 rounded-xl text-[11px] font-black uppercase tracking-wider transition-colors ${btnPalette[w.tone]}`}
+                  >
+                    {w.cta.label}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        );
+      })()}
+
       {/* Bento Grid */}
       <div className="grid grid-cols-1 md:grid-cols-4 lg:grid-cols-6 gap-6">
 
@@ -258,7 +340,18 @@ function StudentDashboard({ currentUser, tasks = [], navigate, openSupport }) {
                       </p>
                     </div>
                   </div>
-                  <svg className="w-4 h-4 text-slate-300 group-hover:text-indigo-600 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M9 5l7 7-7 7"/></svg>
+                  <div className="flex items-center gap-2">
+                    {task.assignedTo === currentUser.id && (task.status === 'Assigned' || task.status === 'In Progress' || task.status === 'Revision') && (
+                      <button
+                        onClick={(e) => openTaskChat(task, e)}
+                        className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-black uppercase tracking-widest transition-colors shadow-sm"
+                        title="Открыть чат с заказчиком"
+                      >
+                        Чат
+                      </button>
+                    )}
+                    <svg className="w-4 h-4 text-slate-300 group-hover:text-indigo-600 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M9 5l7 7-7 7"/></svg>
+                  </div>
                 </div>
               ))}
             </div>
@@ -317,7 +410,16 @@ function StudentDashboard({ currentUser, tasks = [], navigate, openSupport }) {
 }
 
 // ─── Company Dashboard ────────────────────────────────────────
-function CompanyDashboard({ currentUser, tasks = [], users = [], mentorshipOffers = [], navigate, openSupport }) {
+function CompanyDashboard({ currentUser, tasks = [], users = [], mentorshipOffers = [], navigate, openSupport, findOrCreateChatByTask }) {
+  const openTaskChat = async (task, e) => {
+    e?.stopPropagation();
+    try {
+      const chat = await findOrCreateChatByTask(task.id, task.assignedTo);
+      if (chat) navigate('/messenger', { state: { chatId: chat.id } });
+    } catch (err) {
+      console.error('Open task chat error:', err.message);
+    }
+  };
   const navigateToSupport = async () => {
     const chat = await openSupport();
     if (chat) navigate('/messenger', { state: { chatId: chat.id } });
@@ -507,7 +609,16 @@ function CompanyDashboard({ currentUser, tasks = [], users = [], mentorshipOffer
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-4">
+                  <div className="flex items-center gap-3">
+                     {task.assignedTo && (task.status === 'Assigned' || task.status === 'In Progress' || task.status === 'Revision') && (
+                       <button
+                         onClick={(e) => openTaskChat(task, e)}
+                         className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-black uppercase tracking-widest transition-colors shadow-sm"
+                         title="Открыть чат с исполнителем"
+                       >
+                         Чат
+                       </button>
+                     )}
                      <span className={`hidden md:block px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest border border-slate-200 group-hover:bg-slate-900 group-hover:text-white group-hover:border-slate-900 transition-all`}>
                         {task.status === 'Open' ? 'Подбор' : task.status === 'In Progress' ? 'В работе' : 'Архив'}
                      </span>
@@ -766,7 +877,7 @@ function AdminDashboardInfo({ navigate }) {
 
 // ─── Main Dashboard ───────────────────────────────────────────
 export default function Dashboard() {
-  const { currentUser, tasks, users, mentorshipOffers, loading, openSupport } = useApp();
+  const { currentUser, tasks, users, mentorshipOffers, loading, openSupport, findOrCreateChatByTask } = useApp();
   const navigate = useNavigate();
 
   const handleSupport = async () => {
@@ -781,11 +892,11 @@ export default function Dashboard() {
       <div className="max-w-[1400px] mx-auto">
         
         {currentUser.role === 'student' && (
-          <StudentDashboard currentUser={currentUser} tasks={tasks} navigate={navigate} openSupport={openSupport} />
+          <StudentDashboard currentUser={currentUser} tasks={tasks} navigate={navigate} openSupport={openSupport} findOrCreateChatByTask={findOrCreateChatByTask} />
         )}
-        
+
         {currentUser.role === 'company' && (
-          <CompanyDashboard currentUser={currentUser} tasks={tasks} users={users} mentorshipOffers={mentorshipOffers} navigate={navigate} openSupport={openSupport} />
+          <CompanyDashboard currentUser={currentUser} tasks={tasks} users={users} mentorshipOffers={mentorshipOffers} navigate={navigate} openSupport={openSupport} findOrCreateChatByTask={findOrCreateChatByTask} />
         )}
         
         {currentUser.role === 'mentor' && (

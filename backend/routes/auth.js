@@ -1,8 +1,22 @@
 const router = require('express').Router();
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
+const rateLimit = require('express-rate-limit');
 const pool = require('../db/pool');
 const { auth } = require('../middleware/auth');
+const { validate, schemas } = require('../middleware/validate');
+
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, max: 10,
+  standardHeaders: true, legacyHeaders: false,
+  message: { error: 'Слишком много попыток входа. Попробуйте через 15 минут.' },
+});
+
+const registerLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, max: 5,
+  standardHeaders: true, legacyHeaders: false,
+  message: { error: 'Слишком много регистраций. Попробуйте позже.' },
+});
 
 const ROLE_MAP = { 1: 'student', 2: 'mentor', 3: 'company', 4: 'admin' };
 const ROLE_ID = { student: 1, mentor: 2, company: 3, admin: 4 };
@@ -77,21 +91,17 @@ async function buildUserObject(userId) {
 }
 
 // POST /api/auth/register
-router.post('/register', async (req, res) => {
+router.post('/register', registerLimiter, validate(schemas.register), async (req, res) => {
   try {
     const { name, email, password, role, institution } = req.body;
-    if (!name || !email || !password || !role) {
-      return res.status(400).json({ error: 'Заполните все поля.' });
-    }
     if (role === 'student' && !institution) {
       return res.status(400).json({ error: 'Укажите учебное заведение.' });
     }
     const roleId = ROLE_ID[role];
     if (!roleId) return res.status(400).json({ error: 'Неверная роль.' });
-    if (role === 'admin') return res.status(403).json({ error: 'Регистрация администраторов запрещена.' });
 
     // Check existing
-    const existing = await pool.query('SELECT 1 FROM users WHERE email = $1', [email]);
+    const existing = await pool.query('SELECT 1 FROM users WHERE LOWER(email) = LOWER($1)', [email]);
     if (existing.rows.length) {
       return res.status(400).json({ error: 'Пользователь с таким email уже существует.' });
     }
@@ -128,14 +138,11 @@ router.post('/register', async (req, res) => {
 });
 
 // POST /api/auth/login
-router.post('/login', async (req, res) => {
+router.post('/login', loginLimiter, validate(schemas.login), async (req, res) => {
   try {
     const { email, password } = req.body;
-    if (!email || !password) {
-      return res.status(400).json({ error: 'Введите email и пароль.' });
-    }
 
-    const result = await pool.query('SELECT user_id, password_hash, role_id FROM users WHERE email = $1', [email]);
+    const result = await pool.query('SELECT user_id, password_hash, role_id, is_blocked FROM users WHERE LOWER(email) = LOWER($1)', [email]);
     if (!result.rows.length) {
       return res.status(400).json({ error: 'Неверный email или пароль.' });
     }
@@ -144,6 +151,9 @@ router.post('/login', async (req, res) => {
     const valid = await bcrypt.compare(password, row.password_hash);
     if (!valid) {
       return res.status(400).json({ error: 'Неверный email или пароль.' });
+    }
+    if (row.is_blocked) {
+      return res.status(403).json({ error: 'Аккаунт заблокирован администратором. Обратитесь в поддержку.' });
     }
 
     const role = ROLE_MAP[row.role_id];

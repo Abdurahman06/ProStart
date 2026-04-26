@@ -2,6 +2,7 @@ const router = require('express').Router();
 const pool = require('../db/pool');
 const { auth } = require('../middleware/auth');
 const upload = require('../middleware/upload');
+const { onSupportMessage, adminCanInvestigateChat } = require('./support');
 
 // Helper: build chat object
 async function buildChat(chatId) {
@@ -37,27 +38,52 @@ async function buildChat(chatId) {
 }
 
 // GET /api/chats — my chats
+//   - Regular user: chats they participate in.
+//   - Admin: only their own participation chats (support chats they handle,
+//     plus any direct chats).
+//   - Admin with `?investigate=N`: ONLY the chat of ticket N + chats of the
+//     related task. Other admin chats are excluded so the sidebar stays
+//     focused on the investigation.
 router.get('/', auth, async (req, res) => {
   try {
-    let query;
-    let params = [];
-    
-    if (req.user.role === 'admin') {
-      // Admins see all chats
-      query = `SELECT chat_id FROM chats ORDER BY chat_id DESC`;
+    const userId = req.user.userId;
+    const isAdmin = req.user.role === 'admin';
+    const investigateParam = isAdmin && req.query.investigate ? parseInt(req.query.investigate) : null;
+
+    const chatIds = new Set();
+
+    if (Number.isInteger(investigateParam)) {
+      // Narrow investigation: only the ticket chat + related-task chats.
+      const tk = await pool.query(
+        `SELECT t.chat_id, t.related_task_id
+           FROM support_tickets t
+          WHERE t.ticket_id = $1 AND t.assigned_admin_id = $2 AND t.status <> 'closed'`,
+        [investigateParam, userId]
+      );
+      if (tk.rows.length) {
+        if (tk.rows[0].chat_id) chatIds.add(tk.rows[0].chat_id);
+        if (tk.rows[0].related_task_id) {
+          const inv = await pool.query(
+            `SELECT chat_id FROM chats WHERE task_id = $1`,
+            [tk.rows[0].related_task_id]
+          );
+          inv.rows.forEach(r => chatIds.add(r.chat_id));
+        }
+      }
     } else {
-      // Users see only their chats
-      query = `
-        SELECT DISTINCT c.chat_id
-        FROM chats c
-        JOIN chat_participants cp ON cp.chat_id = c.chat_id
-        WHERE cp.user_id = $1
-        ORDER BY c.chat_id DESC`;
-      params = [req.user.userId];
+      // Default: chats where the user is a participant.
+      const own = await pool.query(
+        `SELECT DISTINCT c.chat_id
+           FROM chats c
+           JOIN chat_participants cp ON cp.chat_id = c.chat_id
+          WHERE cp.user_id = $1
+          ORDER BY c.chat_id DESC`,
+        [userId]
+      );
+      own.rows.forEach(r => chatIds.add(r.chat_id));
     }
 
-    const { rows } = await pool.query(query, params);
-    const chats = await Promise.all(rows.map(r => buildChat(r.chat_id)));
+    const chats = await Promise.all([...chatIds].map(id => buildChat(id)));
     res.json(chats.filter(Boolean));
   } catch (err) {
     console.error('Get chats error:', err);
@@ -65,51 +91,51 @@ router.get('/', auth, async (req, res) => {
   }
 });
 
-// POST /api/chats/task/:taskId — find or create task chat
+// Deterministic advisory-lock key from two user ids (order-independent).
+function pairLockKey(a, b) {
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  return lo * 100000 + hi;
+}
+
+// POST /api/chats/task/:taskId — find or create task chat (race-safe)
 router.post('/task/:taskId', auth, async (req, res) => {
+  const client = await pool.connect();
   try {
     const taskId = parseInt(req.params.taskId);
     const { targetUserId } = req.body;
     const userId = req.user.userId;
 
-    console.log(`[CHAT_DEBUG] Start: taskId=${taskId}, userId=${userId}, targetUserId=${targetUserId}`);
-
-    const taskRes = await pool.query('SELECT company_id FROM tasks WHERE task_id = $1', [taskId]);
-    if (!taskRes.rows.length) {
-      console.log(`[CHAT_DEBUG] Task ${taskId} not found`);
-      return res.status(404).json({ error: 'Задача не найдена.' });
-    }
+    const taskRes = await client.query('SELECT company_id, assigned_to FROM tasks WHERE task_id = $1', [taskId]);
+    if (!taskRes.rows.length) return res.status(404).json({ error: 'Задача не найдена.' });
 
     const companyId = taskRes.rows[0].company_id;
-    
-    // Determine who are the participants
+    const assignedTo = taskRes.rows[0].assigned_to;
+
     let otherId = targetUserId ? parseInt(targetUserId) : null;
-    
     if (!otherId || isNaN(otherId)) {
       if (req.user.role === 'student') {
         otherId = companyId; // student writing to company
       } else {
-        console.warn(`[CHAT_DEBUG] Missing targetUserId. UserRole=${req.user.role}`);
         return res.status(400).json({ error: 'Укажите собеседника (targetUserId).' });
       }
     }
 
     if (otherId === userId) {
-      console.log(`[CHAT_DEBUG] Self-chat attempt: ${userId}`);
       return res.status(400).json({ error: 'Нельзя создать чат с самим собой.' });
     }
 
     const participants = [Number(userId), Number(otherId)].sort((a, b) => a - b);
-    console.log(`[CHAT_DEBUG] Participants:`, participants);
-    
     if (isNaN(participants[0]) || isNaN(participants[1])) {
-      console.error('[CHAT_DEBUG] Invalid IDs after Number() conversion:', { userId, otherId });
       return res.status(400).json({ error: 'Некорректные идентификаторы участников.' });
     }
 
-    // Find existing chat for this task between EXACTLY these participants
-    console.log(`[CHAT_DEBUG] Checking existing chat...`);
-    const existing = await pool.query(
+    // Serialize concurrent creation for the same (task, pair).
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock($1, $2)', [taskId, pairLockKey(participants[0], participants[1])]);
+
+    // Re-check existing chat under the lock
+    const existing = await client.query(
       `SELECT c.chat_id FROM chats c
        JOIN chat_participants cp1 ON cp1.chat_id = c.chat_id
        JOIN chat_participants cp2 ON cp2.chat_id = c.chat_id
@@ -121,52 +147,56 @@ router.post('/task/:taskId', auth, async (req, res) => {
     );
 
     if (existing.rows.length) {
-      console.log(`[CHAT_DEBUG] Found existing chat: ${existing.rows[0].chat_id}`);
+      await client.query('COMMIT');
       const chat = await buildChat(existing.rows[0].chat_id);
       return res.json(chat);
     }
 
-    // Create new chat
-    console.log(`[CHAT_DEBUG] Creating new chat...`);
-    const chatRes = await pool.query(
+    // No chat yet. Students cannot initiate a task chat with the company
+    // unless they have already been assigned as the executor for this task.
+    if (req.user.role === 'student' && assignedTo !== userId) {
+      await client.query('COMMIT');
+      return res.status(403).json({ error: 'Дождитесь ответа заказчика на ваш отклик.' });
+    }
+
+    // Create new chat + participants atomically
+    const chatRes = await client.query(
       'INSERT INTO chats (task_id, chat_type) VALUES ($1, $2) RETURNING chat_id',
       [taskId, 'task']
     );
     const chatId = chatRes.rows[0].chat_id;
-    console.log(`[CHAT_DEBUG] New chatId: ${chatId}`);
 
-    console.log(`[CHAT_DEBUG] Adding participants...`);
-    await pool.query(
+    await client.query(
       'INSERT INTO chat_participants (chat_id, user_id) VALUES ($1, $2), ($1, $3)',
       [chatId, participants[0], participants[1]]
     );
+    await client.query('COMMIT');
 
-    console.log(`[CHAT_DEBUG] Building final chat object...`);
     const chat = await buildChat(chatId);
-    console.log(`[CHAT_DEBUG] Done.`);
     res.status(201).json(chat);
   } catch (err) {
-    console.error('[CHAT_DEBUG] CRITICAL ERROR:', {
-      message: err.message,
-      stack: err.stack,
-      dbError: err.code,
-      taskId: req.params.taskId,
-      targetUserId: req.body.targetUserId,
-      userId: req.user?.userId
-    });
-    res.status(500).json({ error: `Ошибка сервера при создании чата: ${err.message}` });
+    try { await client.query('ROLLBACK'); } catch (_) {}
+    console.error('[CHAT] task chat error:', { message: err.message, code: err.code, taskId: req.params.taskId, userId: req.user?.userId });
+    res.status(500).json({ error: 'Ошибка сервера при создании чата.' });
+  } finally {
+    client.release();
   }
 });
 
-// POST /api/chats/direct/:userId — find or create direct chat
+// POST /api/chats/direct/:userId — find or create direct chat (race-safe)
 router.post('/direct/:userId', auth, async (req, res) => {
+  const client = await pool.connect();
   try {
     const otherUserId = parseInt(req.params.userId);
     const userId = req.user.userId;
     const participants = [userId, otherUserId].sort((a, b) => a - b);
 
-    // Find existing direct chat
-    const existing = await pool.query(
+    await client.query('BEGIN');
+    // task_id = 0 namespace for direct chats
+    await client.query('SELECT pg_advisory_xact_lock($1, $2)', [0, pairLockKey(participants[0], participants[1])]);
+
+    // Find existing direct chat under lock
+    const existing = await client.query(
       `SELECT c.chat_id FROM chats c
        WHERE c.task_id IS NULL
        AND EXISTS (SELECT 1 FROM chat_participants WHERE chat_id = c.chat_id AND user_id = $1)
@@ -176,34 +206,40 @@ router.post('/direct/:userId', auth, async (req, res) => {
     );
 
     if (existing.rows.length) {
+      await client.query('COMMIT');
       const chat = await buildChat(existing.rows[0].chat_id);
       return res.json(chat);
     }
 
     // Prevent students from initiating direct chats with companies
     if (req.user.role === 'student') {
-      const otherUser = await pool.query('SELECT role_id FROM users WHERE user_id = $1', [otherUserId]);
+      const otherUser = await client.query('SELECT role_id FROM users WHERE user_id = $1', [otherUserId]);
       if (otherUser.rows[0]?.role_id === 3) {
+        await client.query('COMMIT');
         return res.status(403).json({ error: 'Вы не можете начать чат с компанией напрямую. Дождитесь отклика по задаче.' });
       }
     }
 
-    // Create new direct chat
-    const chatRes = await pool.query(
+    // Create new direct chat + participants atomically
+    const chatRes = await client.query(
       "INSERT INTO chats (chat_type) VALUES ('direct') RETURNING chat_id"
     );
     const chatId = chatRes.rows[0].chat_id;
 
-    await pool.query(
+    await client.query(
       'INSERT INTO chat_participants (chat_id, user_id) VALUES ($1, $2), ($1, $3)',
       [chatId, participants[0], participants[1]]
     );
+    await client.query('COMMIT');
 
     const chat = await buildChat(chatId);
     res.status(201).json(chat);
   } catch (err) {
+    try { await client.query('ROLLBACK'); } catch (_) {}
     console.error('Direct chat error:', err);
     res.status(500).json({ error: 'Ошибка сервера.' });
+  } finally {
+    client.release();
   }
 });
 
@@ -228,10 +264,49 @@ router.post('/:id/messages', auth, upload.single('file'), async (req, res) => {
       'SELECT 1 FROM chat_participants WHERE chat_id = $1 AND user_id = $2',
       [chatId, req.user.userId]
     );
-    
-    // Allow admins to skip participant check (to intervein in disputes)
-    if (!check.rows.length && req.user.role !== 'admin') {
+
+    // Admins are NOT allowed to write into chats they don't participate in.
+    // Investigation is read-only. They can still write into their own support
+    // chats and any direct chats they participate in.
+    if (!check.rows.length) {
       return res.status(403).json({ error: 'Вы не участник этого чата.' });
+    }
+
+    // If this is a support chat and ticket is closed, block writes from the user
+    // (admin can still write — e.g. to leave a final note before reopening).
+    if (req.user.role !== 'admin') {
+      const support = await pool.query('SELECT status FROM support_tickets WHERE chat_id = $1', [chatId]);
+      if (support.rows.length && support.rows[0].status === 'closed') {
+        return res.status(403).json({ error: 'Тикет закрыт. Создайте новое обращение в раздел «Поддержка».' });
+      }
+    }
+
+    // Students cannot message the company in a task-chat until the company
+    // has replied to their application first. Exception: student is the
+    // assigned executor for the task (then the working chat is always open).
+    if (req.user.role === 'student') {
+      const chatInfo = await pool.query(
+        'SELECT task_id FROM chats WHERE chat_id = $1',
+        [chatId]
+      );
+      const taskId = chatInfo.rows[0]?.task_id;
+      if (taskId) {
+        const taskRes = await pool.query(
+          'SELECT company_id, assigned_to FROM tasks WHERE task_id = $1',
+          [taskId]
+        );
+        const task = taskRes.rows[0];
+        const isAssigned = task && task.assigned_to === req.user.userId;
+        if (task && !isAssigned) {
+          const hasCompanyMsg = await pool.query(
+            'SELECT 1 FROM messages WHERE chat_id = $1 AND sender_id = $2 LIMIT 1',
+            [chatId, task.company_id]
+          );
+          if (!hasCompanyMsg.rows.length) {
+            return res.status(403).json({ error: 'Дождитесь ответа заказчика на ваш отклик.' });
+          }
+        }
+      }
     }
 
     const result = await pool.query(
@@ -248,6 +323,9 @@ router.post('/:id/messages', auth, upload.single('file'), async (req, res) => {
       isRead: false,
       timestamp: new Date(result.rows[0].created_at).getTime(),
     };
+
+    // Update support ticket state (first_response_at, status flips). Best-effort.
+    onSupportMessage(chatId, req.user.userId).catch(() => {});
 
     // Emit real-time through socket.io
     if (req.io) {

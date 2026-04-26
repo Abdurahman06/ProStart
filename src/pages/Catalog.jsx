@@ -55,10 +55,19 @@ const BUDGET_RANGES = [
 ];
 
 // ─── Task Card ────────────────────────────────────────────────
-function TaskCard({ task, currentUser, onApply, onChat }) {
+function TaskCard({ task, currentUser, chats, onApply, onChat }) {
   const navigate = useNavigate();
   const isApplicant = currentUser && isUserApplicant(task, currentUser.id);
   const isAssigned = currentUser && task.assignedTo === currentUser.id;
+
+  // Student can chat with the company only after the company has replied.
+  const taskChatWithCompany = currentUser && chats?.find(c =>
+    c.taskId === task.id &&
+    c.participants?.includes(currentUser.id) &&
+    c.participants?.includes(task.companyId)
+  );
+  const companyHasReplied = !!taskChatWithCompany?.messages?.some(m => m.senderId === task.companyId);
+  const canChat = isAssigned || (currentUser?.role !== 'student') || companyHasReplied;
 
   const statusLabel = task.status === 'Completed' ? 'Завершена' : task.status === 'In Progress' ? 'В работе' : 'Открыта';
   const statusColor = task.status === 'Completed' ? 'text-slate-400' : task.status === 'In Progress' ? 'text-blue-500' : 'text-emerald-500';
@@ -119,7 +128,7 @@ function TaskCard({ task, currentUser, onApply, onChat }) {
         </div>
 
         <div className="flex gap-2" onClick={e => e.stopPropagation()}>
-          {(isApplicant || isAssigned) && (
+          {(isApplicant || isAssigned) && canChat && (
             <button onClick={() => onChat(task.id)} className="btn-secondary text-xs px-3 py-1.5">Чат</button>
           )}
           {currentUser?.role === 'student' && task.status === 'Open' && (
@@ -266,7 +275,7 @@ function FilterTags({ filters, categoryTree, onRemoveCategory, onClearSearch, on
 
 // ─── Main Catalog ─────────────────────────────────────────────
 export default function Catalog() {
-  const { tasks, currentUser, applyToTask, findOrCreateChatByTask, loading } = useApp();
+  const { tasks, currentUser, chats, applyToTask, findOrCreateChatByTask, loading } = useApp();
   const notify = useNotify();
   const navigate = useNavigate();
 
@@ -682,6 +691,7 @@ export default function Catalog() {
                   key={task.id}
                   task={task}
                   currentUser={currentUser}
+                  chats={chats}
                   onApply={handleApply}
                   onChat={handleChat}
                 />

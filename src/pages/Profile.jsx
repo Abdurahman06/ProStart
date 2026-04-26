@@ -432,7 +432,7 @@ function PortfolioSection({ currentUser }) {
 
       {!showAdd && !editingItem && (
         <>
-          <div className="grid grid-cols-1 gap-6 mt-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mt-6">
             {portfolio.length === 0 ? (
               <div className="text-center py-20 bg-slate-50 rounded-[2rem] border border-dashed border-slate-200">
                 <div className="w-16 h-16 bg-indigo-100 text-indigo-500 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -442,10 +442,17 @@ function PortfolioSection({ currentUser }) {
                 <p className="text-slate-500 text-sm max-w-md mx-auto">Качественно оформленный кейс увеличивает шансы на получение заказа на 75%.</p>
               </div>
             ) : (
-              portfolio.map(item => (
-                <div key={item.id} onClick={() => setSelectedProject(item)} className="group bg-white rounded-[2rem] border border-slate-100 p-6 flex flex-col md:flex-row gap-8 hover:shadow-xl transition-all duration-300 relative overflow-hidden cursor-pointer">
-                  {/* Image Cover */}
-                  <div className="w-full md:w-[320px] shrink-0 h-[220px] bg-slate-100 rounded-2xl overflow-hidden relative shadow-sm">
+              portfolio.map(item => {
+                let techs = [];
+                try {
+                  if (Array.isArray(item.technologies)) techs = item.technologies;
+                  else if (typeof item.technologies === 'string' && item.technologies.trim()) techs = JSON.parse(item.technologies);
+                } catch (e) { techs = []; }
+                const hasFooter = techs.length > 0 || item.link;
+                return (
+                <div key={item.id} onClick={() => setSelectedProject(item)} className="group bg-white rounded-[2rem] border border-slate-100 p-3 hover:shadow-xl transition-all duration-300 relative cursor-pointer">
+                  {/* Image Cover only — full details open in modal on click */}
+                  <div className="w-full aspect-[16/10] bg-slate-100 rounded-2xl overflow-hidden relative shadow-sm">
                      {item.imageUrl ? (
                        <img src={item.imageUrl} alt={item.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700" />
                      ) : (
@@ -463,52 +470,18 @@ function PortfolioSection({ currentUser }) {
                           <span className="text-[9px] font-bold text-white truncate block tracking-tight">{item.title}</span>
                        </div>
                      </div>
-                  </div>
-
-                  {/* Content */}
-                  <div className="flex-1 flex flex-col min-w-0">
-                     <div className="flex justify-between items-start mb-3">
-                        <h3 className="text-2xl font-black text-slate-900 group-hover:text-indigo-600 transition-colors truncate pr-20">{item.title}</h3>
-                        <div className="absolute top-6 right-6 flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                           <button onClick={(e) => { e.stopPropagation(); openEdit(item); }} className="p-2 bg-slate-100 text-slate-600 rounded-xl hover:bg-slate-900 hover:text-white transition-all">
-                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
-                           </button>
-                           <button onClick={(e) => { e.stopPropagation(); handleDelete(item.id); }} className="p-2 bg-rose-50 text-rose-500 rounded-xl hover:bg-rose-500 hover:text-white transition-all">
-                              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-                           </button>
-                        </div>
-                     </div>
-                     
-                     {item.description && <p className="text-slate-500 mb-4 leading-relaxed text-sm line-clamp-3 italic">{item.description}</p>}
-                     
-                     {item.achievements && (
-                       <div className="mb-4 p-4 bg-slate-50/50 rounded-2xl border border-slate-100/50">
-                          <p className="text-[10px] font-black uppercase text-amber-500 tracking-widest mb-1">🏁 Результат</p>
-                          <p className="text-xs text-slate-700 font-semibold">{item.achievements}</p>
-                       </div>
-                     )}
-
-                     <div className="mt-auto flex flex-wrap items-center gap-2 pt-4 border-t border-slate-50">
-                        {(() => {
-                          let techs = [];
-                          try {
-                            if (Array.isArray(item.technologies)) techs = item.technologies;
-                            else if (typeof item.technologies === 'string' && item.technologies.trim()) techs = JSON.parse(item.technologies);
-                          } catch(e) { techs = []; }
-                          
-                          return techs.slice(0, 5).map((t, idx) => (
-                             <span key={idx} className="px-2.5 py-1 bg-white border border-slate-100 rounded-lg text-[8px] font-black uppercase text-slate-400 tracking-wider">
-                               {t}
-                             </span>
-                          ));
-                        })()}
-                        {item.link && (
-                           <a href={item.link} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="ml-auto text-indigo-600 hover:underline text-xs font-bold">Смотреть проект →</a>
-                        )}
+                     <div className="absolute top-3 right-3 flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <button onClick={(e) => { e.stopPropagation(); openEdit(item); }} className="p-2 bg-white/90 text-slate-600 rounded-xl hover:bg-slate-900 hover:text-white transition-all shadow">
+                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                        </button>
+                        <button onClick={(e) => { e.stopPropagation(); handleDelete(item.id); }} className="p-2 bg-white/90 text-rose-500 rounded-xl hover:bg-rose-500 hover:text-white transition-all shadow">
+                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                        </button>
                      </div>
                   </div>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
 
@@ -724,6 +697,8 @@ function TaskFormModal({ isOpen, onClose, initial, onSubmit, submitLabel }) {
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!form.title.trim() || !form.description.trim()) { setError('Заполните название и описание.'); return; }
+    const budgetNum = form.budget ? parseFloat(form.budget) : NaN;
+    if (isNaN(budgetNum) || budgetNum < 500) { setError('Минимальный бюджет задачи — 500 ₽.'); return; }
     if (!form.difficultyId) { setError('Дождитесь автоматического определения сложности задачи.'); return; }
     onSubmit({
       title: form.title,
@@ -808,7 +783,8 @@ function TaskFormModal({ isOpen, onClose, initial, onSubmit, submitLabel }) {
             </div>
             <div className="form-group">
               <label className="form-label">Бюджет (₽)</label>
-              <input type="number" className="input-field" value={form.budget} onChange={e => handleChange('budget', e.target.value)} placeholder="5000" min="0" step="100" />
+              <input type="number" className="input-field" value={form.budget} onChange={e => handleChange('budget', e.target.value)} placeholder="от 500" min="500" step="100" required />
+              <p className="text-xs text-slate-400 mt-1.5">Минимум — 500 ₽</p>
             </div>
           </div>
 
@@ -857,33 +833,6 @@ function TaskFormModal({ isOpen, onClose, initial, onSubmit, submitLabel }) {
             )}
           </div>
 
-            {/* Customer Review */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="md:col-span-2">
-                <label className="block text-sm font-black text-slate-700 uppercase tracking-widest mb-2 flex items-center gap-2">
-                   Отзыв заказчика
-                   <span className="text-[8px] font-black bg-indigo-100 text-indigo-600 px-2 py-0.5 rounded-full uppercase tracking-normal">Опционально</span>
-                </label>
-                <textarea
-                  value={form.reviewText}
-                  onChange={e => setForm({ ...form, reviewText: e.target.value })}
-                  className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl focus:ring-2 focus:ring-indigo-500 transition-all outline-none resize-none font-medium text-slate-600 italic"
-                  rows="3"
-                  placeholder="«Работой очень доволен, всё сделано в срок и на высшем уровне...»"
-                />
-              </div>
-              <div className="md:col-span-2">
-                <label className="block text-sm font-black text-slate-700 uppercase tracking-widest mb-2">Автор отзыва (Имя, Должность)</label>
-                <input
-                  type="text"
-                  value={form.reviewAuthor}
-                  onChange={e => setForm({ ...form, reviewAuthor: e.target.value })}
-                  className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl focus:ring-2 focus:ring-indigo-500 transition-all outline-none font-bold text-slate-700"
-                  placeholder="Иван Иванов, СЕО ресторанной сети"
-                />
-              </div>
-            </div>
-
             <div className="flex justify-end gap-3 pt-6 border-t border-slate-100">
             <button type="submit" className="btn-primary flex-1">{submitLabel}</button>
             <button type="button" onClick={onClose} className="btn-secondary flex-1">Отмена</button>
@@ -896,6 +845,11 @@ function TaskFormModal({ isOpen, onClose, initial, onSubmit, submitLabel }) {
 
 // ─── Applicants Modal with Assign ────────────────────────────
 function ApplicantsModal({ task, users, isOpen, onClose, onViewStudent, onAssign, onMessage }) {
+  useEffect(() => {
+    if (isOpen && task?.id) {
+      api.markApplicationsViewed(task.id).catch(() => {});
+    }
+  }, [isOpen, task?.id]);
   const [expanded, setExpanded] = useState(null);
   const [assigning, setAssigning] = useState(null);
   const [selectedMentor, setSelectedMentor] = useState('');
@@ -1068,6 +1022,118 @@ function ReviewModal({ isOpen, onClose, task, targetId, onSubmit }) {
 }
 
 // ─── Main Profile Page ────────────────────────────────────────
+// ─── My Applications (Student) ────────────────────────────────
+function MyApplicationsSection() {
+  const navigate = useNavigate();
+  const [apps, setApps] = useState(null);
+  const [expandedId, setExpandedId] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let mounted = true;
+    api.getMyApplications()
+      .then(data => { if (mounted) setApps(data); })
+      .catch(err => { if (mounted) setError(err.message); });
+    return () => { mounted = false; };
+  }, []);
+
+  const statusFor = (a) => {
+    if (a.isAssignedToMe) return { label: 'Принят — вы назначены', tone: 'bg-indigo-50 text-indigo-700 border-indigo-200' };
+    if (a.isRejected) return { label: 'Отклонён (назначен другой)', tone: 'bg-rose-50 text-rose-700 border-rose-200' };
+    if (a.companyReplied) return { label: 'Заказчик ответил', tone: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+    if (a.viewedAt) return { label: 'Просмотрен', tone: 'bg-amber-50 text-amber-700 border-amber-200' };
+    return { label: 'Не просмотрен', tone: 'bg-slate-50 text-slate-600 border-slate-200' };
+  };
+
+  return (
+    <div className="card p-6 mt-6">
+      <div className="flex items-center justify-between mb-4">
+        <h2 className="text-xl font-bold text-slate-800">Мои отклики</h2>
+        {apps && <span className="text-sm text-slate-400 font-medium">{apps.length} всего</span>}
+      </div>
+
+      {error && <p className="text-sm text-rose-600">Ошибка загрузки: {error}</p>}
+      {!apps && !error && <p className="text-sm text-slate-400">Загрузка…</p>}
+      {apps && apps.length === 0 && (
+        <p className="text-sm text-slate-500">Вы ещё не откликались на задачи.</p>
+      )}
+
+      {apps && apps.length > 0 && (
+        <div className="flex flex-col gap-3">
+          {apps.map(a => {
+            const s = statusFor(a);
+            const isOpen = expandedId === a.applicationId;
+            return (
+              <div key={a.applicationId} className="border border-slate-200 rounded-xl overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setExpandedId(isOpen ? null : a.applicationId)}
+                  className="w-full text-left px-4 py-3 flex items-center justify-between gap-4 hover:bg-slate-50 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-semibold text-slate-800 truncate">{a.taskTitle}</span>
+                      {a.categoryName && (
+                        <span className="text-xs px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200">
+                          {a.categoryName}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-400 mt-0.5">
+                      {a.companyName} · {new Date(a.appliedAt).toLocaleString('ru')}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className={`text-xs font-medium px-2.5 py-1 rounded-lg border ${s.tone}`}>
+                      {s.label}
+                    </span>
+                    <svg className={`w-4 h-4 text-slate-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                    </svg>
+                  </div>
+                </button>
+
+                {isOpen && (
+                  <div className="px-4 pb-4 pt-1 bg-slate-50/50 border-t border-slate-100">
+                    <div className="flex gap-6 text-xs text-slate-500 mb-3 flex-wrap">
+                      {a.budget && <span>💰 Бюджет: <b>{a.budget.toLocaleString('ru')} ₽</b></span>}
+                      {a.deadline && <span>📅 До: <b>{new Date(a.deadline).toLocaleDateString('ru')}</b></span>}
+                      {a.difficultyName && <span>⚡ Сложность: <b>{a.difficultyName}</b></span>}
+                      <span>👁 {a.viewedAt ? `Просмотрен ${new Date(a.viewedAt).toLocaleString('ru')}` : 'Пока не просмотрен заказчиком'}</span>
+                    </div>
+
+                    {a.aboutMe && (
+                      <div className="mb-3">
+                        <div className="text-[10px] uppercase tracking-widest text-slate-400 font-bold mb-1">О себе</div>
+                        <div className="text-sm text-slate-700 whitespace-pre-wrap">{a.aboutMe}</div>
+                      </div>
+                    )}
+                    {a.approach && (
+                      <div className="mb-3">
+                        <div className="text-[10px] uppercase tracking-widest text-slate-400 font-bold mb-1">Подход</div>
+                        <div className="text-sm text-slate-700 whitespace-pre-wrap">{a.approach}</div>
+                      </div>
+                    )}
+
+                    <div className="flex gap-2 pt-2">
+                      <button
+                        onClick={() => navigate(`/task/${a.taskId}`)}
+                        className="btn-secondary text-xs px-3 py-1.5"
+                      >
+                        Открыть задачу
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Profile() {
   const { currentUser, tasks, users, publishTask, updateTask, deleteTask, assignTask, completeTask } = useApp();
   const notify = useNotify();
@@ -1093,7 +1159,8 @@ export default function Profile() {
     myTasks = tasks.filter(t => t.companyId === currentUser.id);
     tasksTitle = 'Опубликованные задачи';
   } else if (currentUser.role === 'student') {
-    myTasks = tasks.filter(t => getApplicantIds(t).includes(currentUser.id) || t.assignedTo === currentUser.id);
+    // Only tasks actually taken into work (assigned to me)
+    myTasks = tasks.filter(t => t.assignedTo === currentUser.id);
     tasksTitle = 'Мои задачи';
   } else if (currentUser.role === 'mentor') {
     myTasks = tasks.filter(t => t.applicants?.length > 0);
@@ -1190,204 +1257,128 @@ export default function Profile() {
   const gradient = avatarGradient[currentUser.role] || 'from-indigo-400 to-violet-500';
 
   return (
-    <div className="page-container py-8">
-      <div className="grid lg:grid-cols-3 gap-6">
-        {/* Left: Profile card */}
-        <div className="lg:col-span-1">
-          <div className="card p-6 mb-5">
-            {editing ? (
-              <EditProfileForm
-                currentUser={currentUser}
-                onSave={() => { setEditing(false); notify.success('Профиль обновлён!'); }}
-                onCancel={() => setEditing(false)}
-              />
-            ) : (
-              <div>
-                <div className="text-center mb-5">
-                  {currentUser.avatarUrl ? (
-                    <img src={currentUser.avatarUrl} alt={currentUser.name} className="w-20 h-20 mx-auto rounded-2xl object-cover shadow-lg mb-3" />
-                  ) : (
-                    <div className={`w-20 h-20 mx-auto rounded-2xl bg-gradient-to-br ${gradient} flex items-center justify-center shadow-lg mb-3`}>
-                      <span className="text-white font-black text-3xl">{currentUser.name.charAt(0)}</span>
-                    </div>
-                  )}
-                  <h2 className="text-xl font-bold text-slate-800">{currentUser.name}</h2>
-                  <span className="badge badge-role mt-2">{getRoleName(currentUser.role)}</span>
-                  {level && (
-                    <div className="mt-2">
-                      <span className="badge bg-violet-50 text-violet-700 border border-violet-100">{level}</span>
-                    </div>
-                  )}
+    <div className="page-container py-8 space-y-6">
+      {/* ── HERO BANNER ──────────────────────────────────────── */}
+      <div className="card p-6 md:p-8">
+        {editing ? (
+          <EditProfileForm
+            currentUser={currentUser}
+            onSave={() => { setEditing(false); notify.success('Профиль обновлён!'); }}
+            onCancel={() => setEditing(false)}
+          />
+        ) : (
+          <div className="grid md:grid-cols-[auto_1fr_auto] gap-6 items-start">
+            {/* Avatar */}
+            <div className="shrink-0">
+              {currentUser.avatarUrl ? (
+                <img src={currentUser.avatarUrl} alt={currentUser.name} className="w-24 h-24 md:w-28 md:h-28 rounded-3xl object-cover shadow-lg" />
+              ) : (
+                <div className={`w-24 h-24 md:w-28 md:h-28 rounded-3xl bg-gradient-to-br ${gradient} flex items-center justify-center shadow-lg`}>
+                  <span className="text-white font-black text-4xl">{currentUser.name.charAt(0)}</span>
                 </div>
+              )}
+            </div>
 
-                {/* Wallet Info */}
-                <div className="mb-6 p-4 bg-slate-900 rounded-[2rem] text-white shadow-xl relative overflow-hidden group">
-                   <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/10 rounded-full -mr-16 -mt-16 blur-2xl group-hover:bg-indigo-500/20 transition-colors" />
-                   <div className="relative z-10">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Личный баланс</span>
-                        <svg className="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
-                      </div>
-                      <div className="flex items-end gap-1">
-                        <span className="text-3xl font-black">{currentUser.balance?.toLocaleString() || 0}</span>
-                        <span className="text-sm font-bold text-slate-400 mb-1">₽</span>
-                      </div>
-                      {(currentUser.frozenBalance || 0) > 0 && (
-                        <p className="text-[10px] text-slate-400 mt-2 font-bold uppercase tracking-tighter">
-                          Заморожено в задачах: {currentUser.frozenBalance.toLocaleString()} ₽
-                        </p>
-                      )}
-                      <button onClick={() => setShowWallet(true)} className="w-full mt-4 py-2 bg-white/10 hover:bg-white/20 rounded-xl text-xs font-bold transition-colors">
-                        Управление финансами
-                      </button>
-                   </div>
-                </div>
-
-                {currentUser.role === 'company' && currentUser.description && (
-                  <div className="mb-4 p-3 bg-slate-50 rounded-xl">
-                    <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">О компании</p>
-                    <p className="text-sm text-slate-700 leading-relaxed">{currentUser.description}</p>
-                  </div>
+            {/* Name + meta */}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap mb-2">
+                <h2 className="text-2xl md:text-3xl font-black text-slate-900 truncate">{currentUser.name}</h2>
+                <span className="badge badge-role">{getRoleName(currentUser.role)}</span>
+                {level && <span className="badge bg-violet-50 text-violet-700 border border-violet-100">{level}</span>}
+                {currentUser.isPremium && (
+                  <span className="badge bg-gradient-to-r from-amber-400 to-orange-500 text-white border-0 shadow">⭐ Premium</span>
                 )}
+              </div>
 
-                <div className="space-y-3 text-sm">
-                  <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl">
-                    <svg className="w-4 h-4 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-                    </svg>
-                    <span className="text-slate-600 truncate">{currentUser.email}</span>
-                  </div>
-                  {currentUser.role === 'student' && currentUser.institution && (
-                    <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl">
-                      <svg className="w-4 h-4 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 14l9-5-9-5-9 5 9 5z" />
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 14l6.16-3.422a12.083 12.083 0 01.665 6.479A11.952 11.952 0 0012 20.055a11.952 11.952 0 00-6.824-2.998 12.078 12.078 0 01.665-6.479L12 14z" />
-                      </svg>
-                      <span className="text-slate-600 truncate">{currentUser.institution}</span>
-                    </div>
-                  )}
-                  {currentUser.expertise && (
-                    <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl">
-                      <svg className="w-4 h-4 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
-                      </svg>
-                      <span className="text-slate-600">{currentUser.expertise}</span>
-                    </div>
-                  )}
-                  {currentUser.role === 'company' && currentUser.website && (
-                    <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl">
-                      <svg className="w-4 h-4 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
-                      </svg>
-                      <a href={currentUser.website.startsWith('http') ? currentUser.website : `https://${currentUser.website}`} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline truncate">
-                        {currentUser.website}
-                      </a>
-                    </div>
-                  )}
-                  {currentUser.role === 'company' && currentUser.location && (
-                    <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl">
-                      <svg className="w-4 h-4 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-                      </svg>
-                      <span className="text-slate-600">{currentUser.location}</span>
-                    </div>
-                  )}
-                  {currentUser.role === 'student' && (
-                    <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl">
-                      <svg className="w-4 h-4 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-                      </svg>
-                      <span className="text-slate-600">{currentUser.experience || 0} XP</span>
-                    </div>
-                  )}
+              <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-500">
+                <span className="inline-flex items-center gap-2">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+                  {currentUser.email}
+                </span>
+                {currentUser.role === 'student' && currentUser.institution && (
+                  <span className="inline-flex items-center gap-2">
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 14l9-5-9-5-9 5 9 5z"/></svg>
+                    {currentUser.institution}
+                  </span>
+                )}
+                {currentUser.role === 'student' && (
+                  <span className="inline-flex items-center gap-2">
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                    {currentUser.experience || 0} XP
+                  </span>
+                )}
+                {currentUser.expertise && (
+                  <span className="inline-flex items-center gap-2">💡 {currentUser.expertise}</span>
+                )}
+                {currentUser.role === 'company' && currentUser.website && (
+                  <a href={currentUser.website.startsWith('http') ? currentUser.website : `https://${currentUser.website}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 text-indigo-600 hover:underline">
+                    🌐 {currentUser.website}
+                  </a>
+                )}
+                {currentUser.role === 'company' && currentUser.location && (
+                  <span className="inline-flex items-center gap-2">📍 {currentUser.location}</span>
+                )}
+              </div>
+
+              {currentUser.role === 'company' && currentUser.description && (
+                <p className="text-sm text-slate-600 mt-3 leading-relaxed line-clamp-3">{currentUser.description}</p>
+              )}
+
+              <button onClick={() => setEditing(true)} className="btn-secondary text-sm mt-4">
+                Редактировать профиль
+              </button>
+            </div>
+
+            {/* Wallet card */}
+            <div className="w-full md:w-64 p-4 bg-slate-900 rounded-2xl text-white shadow-xl relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/10 rounded-full -mr-16 -mt-16 blur-2xl" />
+              <div className="relative z-10">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Баланс</span>
+                  <svg className="w-4 h-4 text-indigo-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/></svg>
                 </div>
-
-                <button onClick={() => setEditing(true)} className="btn-secondary w-full mt-4 text-sm">
-                  Редактировать профиль
+                <div className="flex items-end gap-1">
+                  <span className="text-3xl font-black">{currentUser.balance?.toLocaleString() || 0}</span>
+                  <span className="text-sm font-bold text-slate-400 mb-1">₽</span>
+                </div>
+                {(currentUser.frozenBalance || 0) > 0 && (
+                  <p className="text-[10px] text-slate-400 mt-2 font-bold uppercase">
+                    Заморожено: {currentUser.frozenBalance.toLocaleString()} ₽
+                  </p>
+                )}
+                <button onClick={() => setShowWallet(true)} className="w-full mt-3 py-2 bg-white/10 hover:bg-white/20 rounded-xl text-xs font-bold transition-colors">
+                  Управление
                 </button>
               </div>
-            )}
+            </div>
           </div>
+        )}
+      </div>
 
-          {/* Premium Status / Upgrade Card (Students Only) */}
-          {currentUser.role === 'student' && (
-            currentUser.isPremium ? (
-                <div className="card p-5 mb-5 bg-gradient-to-br from-amber-500 to-orange-600 border-0 shadow-xl relative overflow-hidden group">
-                  <div className="absolute -right-4 -top-4 w-24 h-24 bg-white/20 rounded-full blur-2xl animate-pulse" />
-                  <div className="relative z-10 flex items-center gap-4">
-                    <div className="w-12 h-12 bg-white/20 backdrop-blur-md rounded-2xl flex items-center justify-center text-white text-2xl shadow-inner">
-                      <svg className="w-6 h-6" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-black text-white uppercase tracking-tight">Premium статус</h3>
-                      <p className="text-[10px] font-bold text-amber-100 uppercase mt-0.5">Активен до {new Date(currentUser.premiumUntil).toLocaleDateString()}</p>
-                    </div>
-                    <button onClick={() => setShowWallet(true)} className="ml-auto w-8 h-8 flex items-center justify-center bg-white/20 hover:bg-white/30 rounded-lg text-white transition-colors">
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4"/></svg>
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="card p-6 mb-5 bg-[#0B0F1A] border border-white/5 shadow-2xl relative overflow-hidden group cursor-pointer hover:shadow-indigo-500/10 transition-all duration-500" onClick={() => setShowWallet(true)}>
-                  <div className="absolute top-0 right-0 w-48 h-48 bg-indigo-500/10 rounded-full -mr-24 -mt-24 blur-3xl group-hover:bg-indigo-500/20 transition-all duration-700" />
-                  <div className="absolute bottom-0 left-0 w-32 h-32 bg-amber-500/5 rounded-full -ml-16 -mb-16 blur-2xl" />
-                  
-                  <div className="relative z-10">
-                    <div className="flex items-center gap-3 mb-5">
-                      <div className="p-2.5 bg-gradient-to-br from-amber-400 via-amber-500 to-orange-600 rounded-xl shadow-[0_10px_30px_rgba(245,158,11,0.2)] animate-float">
-                        <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
-                      </div>
-                      <div>
-                        <h3 className="text-base font-black text-white tracking-tight uppercase tracking-widest leading-none">ProStart <span className="text-amber-400 text-transparent bg-clip-text bg-gradient-to-r from-amber-200 to-amber-500">Premium</span></h3>
-                        <p className="text-[9px] font-bold text-slate-500 uppercase tracking-[0.2em] mt-1.5">Elite Level Access</p>
-                      </div>
-                    </div>
-  
-                    <div className="space-y-4 mb-6">
-                      {[
-                        { 
-                          icon: <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>,
-                          text: '100 откликов в месяц', sub: 'Карьерный буст х3' 
-                        },
-                        { 
-                          icon: <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-7.714 2.143L11 21l-2.286-6.857L1 12l7.714-2.143L11 3z" /></svg>,
-                          text: 'ИИ-Помощник', sub: 'Авто-оформление' 
-                        },
-                        { 
-                          icon: <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>,
-                          text: 'Топ-приоритет', sub: 'Выше конкурентов' 
-                        }
-                      ].map((b, i) => (
-                        <div key={i} className="flex gap-3 items-start group/item">
-                          <div className="w-7 h-7 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-amber-500 shrink-0 mt-0.5 group-hover/item:bg-white/10 transition-colors">
-                            {b.icon}
-                          </div>
-                          <div>
-                             <p className="text-[11px] font-black text-slate-100 leading-none">{b.text}</p>
-                             <p className="text-[9px] font-bold text-slate-500 mt-1 uppercase tracking-tighter">{b.sub}</p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-  
-                    <button className="relative w-full py-4 bg-gradient-to-r from-amber-400 to-orange-600 text-slate-900 rounded-2xl text-[10px] font-black uppercase tracking-[0.2em] shadow-lg shadow-amber-500/10 active:scale-95 transition-all flex items-center justify-center gap-2 overflow-hidden after:content-[''] after:absolute after:top-0 after:-left-full after:w-full after:h-full after:bg-gradient-to-r after:from-transparent after:via-white/20 after:to-transparent after:skew-x-[-20deg] hover:after:left-full after:transition-all after:duration-1000">
-                      АКТИВИРОВАТЬ
-                    </button>
-                  </div>
-                </div>
-              )
-          )}
-
-          {/* Portfolio for students */}
-          {currentUser.role === 'student' && <PortfolioSection currentUser={currentUser} />}
-
-          {/* Reviews */}
-          <ReviewsSection userId={currentUser.id} />
+      {/* ── PREMIUM CTA (only if student and not premium) ────── */}
+      {currentUser.role === 'student' && !currentUser.isPremium && (
+        <div className="card p-6 bg-[#0B0F1A] border border-white/5 shadow-2xl relative overflow-hidden cursor-pointer hover:shadow-indigo-500/10 transition-all duration-500" onClick={() => setShowWallet(true)}>
+          <div className="absolute top-0 right-0 w-48 h-48 bg-indigo-500/10 rounded-full -mr-24 -mt-24 blur-3xl" />
+          <div className="relative z-10 flex items-center justify-between gap-6 flex-wrap">
+            <div className="flex items-center gap-4">
+              <div className="p-2.5 bg-gradient-to-br from-amber-400 via-amber-500 to-orange-600 rounded-xl shadow-lg">
+                <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+              </div>
+              <div>
+                <h3 className="text-base font-black text-white uppercase tracking-widest">ProStart <span className="text-transparent bg-clip-text bg-gradient-to-r from-amber-200 to-amber-500">Premium</span></h3>
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em] mt-1">100 откликов · ИИ-помощник · Топ-приоритет</p>
+              </div>
+            </div>
+            <button className="px-8 py-3 bg-gradient-to-r from-amber-400 to-orange-600 text-slate-900 rounded-xl text-xs font-black uppercase tracking-[0.2em] shadow-lg shadow-amber-500/10 hover:scale-105 transition-transform">
+              Активировать
+            </button>
+          </div>
         </div>
+      )}
 
-        {/* Right: Tasks */}
-        <div className="lg:col-span-2">
+      {/* ── TASKS ────────────────────────────────────────────── */}
+      <div className="card p-6">
+
           <div className="flex items-center justify-between mb-5">
             <div>
               <h2 className="text-xl font-bold text-slate-800">{tasksTitle}</h2>
@@ -1524,8 +1515,17 @@ export default function Profile() {
               })}
             </div>
           )}
-        </div>
+
       </div>
+
+      {/* ── APPLICATIONS (student) ───────────────────────────── */}
+      {currentUser.role === 'student' && <MyApplicationsSection />}
+
+      {/* ── PORTFOLIO (student) ──────────────────────────────── */}
+      {currentUser.role === 'student' && <PortfolioSection currentUser={currentUser} />}
+
+      {/* ── REVIEWS ──────────────────────────────────────────── */}
+      <ReviewsSection userId={currentUser.id} />
 
       {/* Publish / Edit Task Modal */}
       <TaskFormModal

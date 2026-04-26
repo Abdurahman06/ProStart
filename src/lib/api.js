@@ -2,8 +2,36 @@
 
 const TOKEN_KEY = 'prostart_token';
 
+// Decode JWT payload without verifying the signature (signature is verified server-side).
+// Returns null for malformed tokens.
+function decodeJwtPayload(token) {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    // base64url -> base64
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - base64.length % 4) % 4);
+    return JSON.parse(atob(padded));
+  } catch {
+    return null;
+  }
+}
+
+function isTokenExpired(token) {
+  const payload = decodeJwtPayload(token);
+  if (!payload || typeof payload.exp !== 'number') return true;
+  // Add a 5s clock-skew margin so we don't send a token that's about to expire.
+  return payload.exp * 1000 <= Date.now() + 5000;
+}
+
 export function getToken() {
-  return localStorage.getItem(TOKEN_KEY);
+  const token = localStorage.getItem(TOKEN_KEY);
+  if (!token) return null;
+  if (isTokenExpired(token)) {
+    localStorage.removeItem(TOKEN_KEY);
+    return null;
+  }
+  return token;
 }
 
 export function setToken(token) {
@@ -107,6 +135,10 @@ export const api = {
   },
   deleteTask: (taskId) => request(`/tasks/${taskId}`, { method: 'DELETE' }),
   applyToTask: (taskId, proposal) => request(`/tasks/${taskId}/apply`, { method: 'POST', body: JSON.stringify(proposal) }),
+  getMyApplications: () => request('/users/me/applications'),
+  markApplicationsViewed: (taskId, studentIds) => request('/users/me/applications/mark-viewed', {
+    method: 'POST', body: JSON.stringify({ taskId, studentIds })
+  }),
   assignTask: (taskId, data) => request(`/tasks/${taskId}/assign`, { method: 'PATCH', body: JSON.stringify(data) }),
   completeTask: (taskId) => request(`/tasks/${taskId}/complete`, { method: 'PATCH' }),
   provideInstructions: (taskId, instructions) => request(`/tasks/${taskId}/provide-instructions`, { method: 'POST', body: JSON.stringify({ instructions }) }),
@@ -134,7 +166,15 @@ export const api = {
   rejectMentorshipOffer: (id) => request(`/mentorship/offers/${id}/reject`, { method: 'PATCH' }),
 
   // Chats
-  getChats: () => request('/chats'),
+  getChats: (params) => {
+    if (params && typeof params === 'object') {
+      const q = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => { if (v != null && v !== '') q.set(k, String(v)); });
+      const qs = q.toString();
+      return request('/chats' + (qs ? `?${qs}` : ''));
+    }
+    return request('/chats');
+  },
   findOrCreateTaskChat: (taskId, targetUserId) => request(`/chats/task/${taskId}`, { method: 'POST', body: JSON.stringify({ targetUserId }) }),
   findOrCreateDirectChat: (userId) => request(`/chats/direct/${userId}`, { method: 'POST' }),
   openSupport: () => request('/chats/support', { method: 'POST' }),
@@ -214,6 +254,31 @@ export const api = {
   getAdminStats: () => request('/admin/stats'),
   getAdminUsers: (role) => request(`/admin/users${role ? `?role=${role}` : ''}`),
   deleteAdminUser: (id) => request(`/admin/users/${id}`, { method: 'DELETE' }),
+  changeUserRole: (id, role) => request(`/admin/users/${id}/role`, { method: 'PATCH', body: JSON.stringify({ role }) }),
+  blockUser: (id, isBlocked) => request(`/admin/users/${id}/block`, { method: 'PATCH', body: JSON.stringify({ isBlocked }) }),
+  getAdminCategories: () => request('/admin/categories'),
+  createAdminCategory: (name) => request('/admin/categories', { method: 'POST', body: JSON.stringify({ name }) }),
+  deleteAdminCategory: (id) => request(`/admin/categories/${id}`, { method: 'DELETE' }),
+
+  // ── Support tickets ──────────────────────────────────────────
+  createSupportTicket: ({ subject, category, priority, message, relatedTaskId }) =>
+    request('/support', { method: 'POST', body: JSON.stringify({ subject, category, priority, message, relatedTaskId }) }),
+  getMySupportTickets: () => request('/support/me'),
+  getAdminSupportTickets: ({ status, mine } = {}) => {
+    const q = new URLSearchParams();
+    if (status) q.set('status', status);
+    if (mine) q.set('mine', '1');
+    const qs = q.toString();
+    return request('/support' + (qs ? `?${qs}` : ''));
+  },
+  updateSupportTicketStatus: (id, status) =>
+    request(`/support/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+  assignSupportTicket: (id) => request(`/support/${id}/assign`, { method: 'PATCH' }),
+  resolveSupportTicket: (id) => request(`/support/${id}/resolve`, { method: 'PATCH' }),
+  getSupportRelatedChats: (ticketId) => request(`/support/${ticketId}/related-chats`),
+  getSupportCandidateTasks: (ticketId) => request(`/support/${ticketId}/candidate-tasks`),
+  attachSupportRelatedTask: (ticketId, relatedTaskId) =>
+    request(`/support/${ticketId}/related-task`, { method: 'PATCH', body: JSON.stringify({ relatedTaskId }) }),
   getAdminTasks: () => request('/admin/tasks'),
   deleteAdminTask: (id) => request(`/admin/tasks/${id}`, { method: 'DELETE' }),
   

@@ -27,13 +27,50 @@ export default function AdminUsers() {
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Вы уверены, что хотите удалить этого пользователя?')) return;
+    if (!window.confirm('Вы уверены, что хотите удалить этого пользователя? Это действие необратимо.')) return;
     try {
       await api.deleteAdminUser(id);
-      notify.success('Пользователь удален');
+      notify.success('Пользователь удалён');
       setUsers(users.filter(u => u.id !== id));
     } catch (err) {
       notify.error(err.message || 'Ошибка удаления');
+    }
+  };
+
+  const handleBlock = async (user) => {
+    const next = !user.isBlocked;
+    const msg = next
+      ? `Заблокировать пользователя «${user.name}»? Он не сможет войти в систему.`
+      : `Разблокировать пользователя «${user.name}»?`;
+    if (!window.confirm(msg)) return;
+    try {
+      await api.blockUser(user.id, next);
+      notify.success(next ? 'Пользователь заблокирован' : 'Пользователь разблокирован');
+      setUsers(users.map(u => u.id === user.id ? { ...u, isBlocked: next } : u));
+    } catch (err) {
+      notify.error(err.message || 'Ошибка');
+    }
+  };
+
+  const handleChangeRole = async (user) => {
+    const roles = ['student', 'mentor', 'company', 'admin'];
+    const input = window.prompt(
+      `Текущая роль: ${user.role}\nВведите новую роль (${roles.join(' / ')}):`,
+      user.role
+    );
+    if (!input) return;
+    const role = input.trim().toLowerCase();
+    if (!roles.includes(role)) {
+      notify.error('Неверная роль. Допустимы: ' + roles.join(', '));
+      return;
+    }
+    if (role === user.role) return;
+    try {
+      await api.changeUserRole(user.id, role);
+      notify.success('Роль изменена');
+      setUsers(users.map(u => u.id === user.id ? { ...u, role } : u));
+    } catch (err) {
+      notify.error(err.message || 'Ошибка');
     }
   };
 
@@ -124,14 +161,21 @@ export default function AdminUsers() {
                       <p className="text-sm font-bold text-slate-600">{u.email}</p>
                     </td>
                     <td className="px-8 py-5">
-                      <span className={`inline-flex items-center px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ring-1 ring-inset ${
-                        u.role === 'admin' ? 'bg-indigo-50 text-indigo-700 ring-indigo-200' :
-                        u.role === 'company' ? 'bg-amber-50 text-amber-700 ring-amber-200' :
-                        u.role === 'mentor' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' :
-                        'bg-slate-50 text-slate-600 ring-slate-200'
-                      }`}>
-                        {u.role}
-                      </span>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className={`inline-flex items-center px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ring-1 ring-inset ${
+                          u.role === 'admin' ? 'bg-indigo-50 text-indigo-700 ring-indigo-200' :
+                          u.role === 'company' ? 'bg-amber-50 text-amber-700 ring-amber-200' :
+                          u.role === 'mentor' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' :
+                          'bg-slate-50 text-slate-600 ring-slate-200'
+                        }`}>
+                          {u.role}
+                        </span>
+                        {u.isBlocked && (
+                          <span className="inline-flex items-center px-3 py-1 rounded-full text-[9px] font-black uppercase tracking-widest ring-1 ring-inset bg-rose-50 text-rose-700 ring-rose-200">
+                            Заблокирован
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-8 py-5">
                       <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
@@ -140,14 +184,30 @@ export default function AdminUsers() {
                     </td>
                     <td className="px-8 py-5 text-right">
                       <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-all">
-                        <button className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-white rounded-lg transition-all shadow-sm">
-                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
+                        <button
+                          onClick={() => handleChangeRole(u)}
+                          title="Изменить роль"
+                          className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-white rounded-lg transition-all shadow-sm"
+                        >
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" /></svg>
                         </button>
-                        <button 
+                        <button
+                          onClick={() => handleBlock(u)}
+                          title={u.isBlocked ? 'Разблокировать' : 'Заблокировать'}
+                          className={`p-2 hover:bg-white rounded-lg transition-all shadow-sm ${u.isBlocked ? 'text-emerald-500 hover:text-emerald-600' : 'text-slate-400 hover:text-amber-600'}`}
+                        >
+                          {u.isBlocked ? (
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
+                          ) : (
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
+                          )}
+                        </button>
+                        <button
                           onClick={() => handleDelete(u.id)}
+                          title="Удалить"
                           className="p-2 text-slate-400 hover:text-rose-600 hover:bg-white rounded-lg transition-all shadow-sm"
                         >
-                           <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                         </button>
                       </div>
                     </td>

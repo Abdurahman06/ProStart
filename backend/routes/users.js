@@ -6,6 +6,97 @@ const Groq = require('groq-sdk');
 const upload = require('../middleware/upload');
 const uploadPortfolio = require('../middleware/uploadPortfolio');
 
+// GET /api/users/me/applications — current student's applications with task and viewed_at
+router.get('/me/applications', auth, async (req, res) => {
+  try {
+    if (req.user.role !== 'student') {
+      return res.status(403).json({ error: 'Доступно только студентам.' });
+    }
+    const userId = req.user.userId;
+    const { rows } = await pool.query(
+      `SELECT
+         a.application_id as "applicationId",
+         a.task_id        as "taskId",
+         a.about_me       as "aboutMe",
+         a.approach,
+         a.applied_at     as "appliedAt",
+         a.viewed_at      as "viewedAt",
+         t.title          as "taskTitle",
+         t.description    as "taskDescription",
+         t.status         as "taskStatus",
+         t.budget,
+         t.deadline,
+         t.company_id     as "companyId",
+         t.assigned_to    as "assignedTo",
+         u.name           as "companyName",
+         tc.name          as "categoryName",
+         td.name          as "difficultyName",
+         EXISTS (
+           SELECT 1 FROM messages m
+           JOIN chats c ON c.chat_id = m.chat_id
+           WHERE c.task_id = a.task_id
+             AND m.sender_id = t.company_id
+             AND m.chat_id IN (
+               SELECT chat_id FROM chat_participants WHERE user_id = a.student_id
+             )
+         ) AS "companyReplied"
+       FROM applications a
+       JOIN tasks t ON t.task_id = a.task_id
+       JOIN users u ON u.user_id = t.company_id
+       LEFT JOIN task_categories tc ON tc.category_id = t.category_id
+       LEFT JOIN task_difficulties td ON td.difficulty_id = t.difficulty_id
+       WHERE a.student_id = $1
+       ORDER BY a.applied_at DESC`,
+      [userId]
+    );
+    res.json(rows.map(r => ({
+      ...r,
+      appliedAt: new Date(r.appliedAt).getTime(),
+      viewedAt: r.viewedAt ? new Date(r.viewedAt).getTime() : null,
+      budget: r.budget ? parseFloat(r.budget) : null,
+      isAssignedToMe: r.assignedTo === userId,
+      isRejected: r.assignedTo && r.assignedTo !== userId,
+    })));
+  } catch (err) {
+    console.error('Get my applications error:', err);
+    res.status(500).json({ error: 'Ошибка сервера.' });
+  }
+});
+
+// POST /api/users/me/applications/mark-viewed — company marks applications as viewed
+// Body: { taskId, studentIds?: number[] }  — if studentIds omitted, marks all applicants of the task
+router.post('/me/applications/mark-viewed', auth, async (req, res) => {
+  try {
+    if (req.user.role !== 'company') {
+      return res.status(403).json({ error: 'Доступно только компаниям.' });
+    }
+    const { taskId, studentIds } = req.body || {};
+    if (!taskId) return res.status(400).json({ error: 'Укажите taskId.' });
+
+    // Only the task's owner company can mark
+    const own = await pool.query('SELECT 1 FROM tasks WHERE task_id = $1 AND company_id = $2', [taskId, req.user.userId]);
+    if (!own.rows.length) return res.status(403).json({ error: 'Это не ваша задача.' });
+
+    if (Array.isArray(studentIds) && studentIds.length) {
+      await pool.query(
+        `UPDATE applications SET viewed_at = NOW()
+         WHERE task_id = $1 AND student_id = ANY($2::int[]) AND viewed_at IS NULL`,
+        [taskId, studentIds]
+      );
+    } else {
+      await pool.query(
+        `UPDATE applications SET viewed_at = NOW()
+         WHERE task_id = $1 AND viewed_at IS NULL`,
+        [taskId]
+      );
+    }
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Mark viewed error:', err);
+    res.status(500).json({ error: 'Ошибка сервера.' });
+  }
+});
+
 // GET /api/users?role=mentor
 router.get('/', async (req, res) => {
   try {

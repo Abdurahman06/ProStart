@@ -63,7 +63,7 @@ router.get('/users', async (req, res) => {
   try {
     const { role } = req.query;
     let query = `
-      SELECT u.user_id as id, u.name, u.email, u.created_at,
+      SELECT u.user_id as id, u.name, u.email, u.created_at, u.is_blocked as "isBlocked",
              r.name as role,
              s.experience, s.level,
              m.expertise
@@ -109,6 +109,10 @@ router.patch('/users/:id/role', async (req, res) => {
     const userId = parseInt(req.params.id);
     const { role } = req.body;
 
+    if (userId === req.user.userId) {
+      return res.status(400).json({ error: 'Нельзя изменять собственную роль.' });
+    }
+
     const ROLE_ID = { student: 1, mentor: 2, company: 3, admin: 4 };
     const roleId = ROLE_ID[role];
     if (!roleId) return res.status(400).json({ error: 'Неверная роль.' });
@@ -120,6 +124,31 @@ router.patch('/users/:id/role', async (req, res) => {
     res.json({ success: true, userId, role });
   } catch (err) {
     console.error('Admin change role error:', err);
+    res.status(500).json({ error: 'Ошибка сервера.' });
+  }
+});
+
+// ─── PATCH /api/admin/users/:id/block ────────────────────────────────────────
+// Body: { isBlocked: boolean }
+router.patch('/users/:id/block', async (req, res) => {
+  try {
+    const userId = parseInt(req.params.id);
+    const { isBlocked } = req.body;
+
+    if (typeof isBlocked !== 'boolean') {
+      return res.status(400).json({ error: 'Параметр isBlocked должен быть boolean.' });
+    }
+    if (userId === req.user.userId) {
+      return res.status(400).json({ error: 'Нельзя заблокировать собственный аккаунт.' });
+    }
+
+    const check = await pool.query('SELECT 1 FROM users WHERE user_id = $1', [userId]);
+    if (!check.rows.length) return res.status(404).json({ error: 'Пользователь не найден.' });
+
+    await pool.query('UPDATE users SET is_blocked = $1 WHERE user_id = $2', [isBlocked, userId]);
+    res.json({ success: true, userId, isBlocked });
+  } catch (err) {
+    console.error('Admin block user error:', err);
     res.status(500).json({ error: 'Ошибка сервера.' });
   }
 });
